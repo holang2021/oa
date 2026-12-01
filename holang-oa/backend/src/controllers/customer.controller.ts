@@ -204,11 +204,11 @@ export const getCustomers = async (req: AuthRequest, res: Response, next: NextFu
     }
 
     // Filter by sales owner
-    if (salesOwnerId) {
-      where.salesOwnerId = salesOwnerId;
-    } else if (req.user && isSalesOnlyRole(req.user.role as Role)) {
+    if (req.user && isSalesOnlyRole(req.user.role as Role)) {
       // 纯销售角色仅看本人名下客户（域隔离见 enforceSalesTypeScope）
       where.salesOwnerId = req.user.id;
+    } else if (salesOwnerId) {
+      where.salesOwnerId = salesOwnerId;
     }
 
     const filteredWhere = { ...where, ...(businessLine && { businessLine }), ...(country && { country }) };
@@ -515,6 +515,11 @@ export const getCustomerById = async (req: AuthRequest, res: Response, next: Nex
 export const createCustomer = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const validated = createCustomerSchema.parse(req.body);
+    const salesOnly = isSalesOnlyRole(resolveRole(req.user?.role));
+
+    if (salesOnly && validated.salesOwnerId && validated.salesOwnerId !== req.user!.id) {
+      return res.status(403).json({ code: 403, message: '普通销售不可指定其他负责人', data: null });
+    }
 
     // 客户编号唯一校验（复用 Repository 约定：此处仅判重，写走服务）
     if (validated.customerCode) {
@@ -546,7 +551,7 @@ export const createCustomer = async (req: AuthRequest, res: Response, next: Next
         country: detectedCountry,
         status: validated.status,
         source: validated.source ?? null,
-        salesOwnerId: validated.salesOwnerId ?? null,
+        salesOwnerId: salesOnly ? req.user!.id : validated.salesOwnerId ?? null,
         notes: validated.notes ?? null,
         taxTitle: validated.taxTitle ?? null,
         taxNumber: validated.taxNumber ?? null,
@@ -600,6 +605,18 @@ export const updateCustomer = async (req: AuthRequest, res: Response, next: Next
       return res.status(403).json({
         code: 403,
         message: '权限不足',
+        data: null,
+      });
+    }
+
+    if (
+      isSalesOnlyRole(resolveRole(req.user?.role)) &&
+      validated.salesOwnerId !== undefined &&
+      validated.salesOwnerId !== req.user.id
+    ) {
+      return res.status(403).json({
+        code: 403,
+        message: '普通销售不可改派负责人',
         data: null,
       });
     }

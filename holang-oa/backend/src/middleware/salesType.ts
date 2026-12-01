@@ -39,7 +39,7 @@ export const enforceSalesTypeScope = (
   req.scope = { salesType };
 
   // 服务端强制域：非全域用户，下游查询必须限定域
-  if (salesType !== 'ALL' && !req.query.salesType) {
+  if (salesType !== 'ALL') {
     req.query.salesType = salesType;
   }
 

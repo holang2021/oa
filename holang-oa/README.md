@@ -18,12 +18,14 @@
 
 - 前端：Vite + React 18 + TypeScript + MUI v5 + Tailwind CSS
 - 后端：Node.js + Express + TypeScript + Prisma ORM
-- 数据库：PostgreSQL
-- 部署：Docker Compose
+- 本地数据库：当前 Prisma 基线使用 SQLite。隔离验收仅使用独立测试库和模拟数据。
+- 预发布：PostgreSQL 路径仍待独立验证，当前没有可直接执行的发布步骤。
 
 ## 快速启动
 
-### 方式一：Docker部署（推荐）
+### 历史 Docker Compose 示例（本轮禁用）
+
+> 下方命令仅供识别历史流程，不要执行。现有 Compose 启动会推送数据库结构并写入种子数据，不用于本轮预发布、上线或隔离验收。发布状态见 [OA-REL-010 发布清单](docs/crm-v1/preproduction-release-manifest-oa-rel-010-2026-10-26.md)。
 
 ```bash
 # 1. 克隆项目
@@ -41,11 +43,11 @@ docker compose up -d
 # 后端API：http://localhost:3000
 ```
 
-默认管理员账号：
-- 用户名：admin
-- 密码：admin123
+登录账号由管理员按批准流程提供；文档不提供默认账号或密码。
 
-### 方式二：本地开发
+### 本地开发
+
+> 仅使用独立本地 SQLite。不要复用正式 OA 数据库、凭据或现有环境文件；本节不是人工签收或迁移指令。
 
 ```bash
 # 后端
@@ -76,7 +78,7 @@ holang-sales-crm/
 
 | 变量名 | 说明 | 默认值 |
 |--------|------|--------|
-| DATABASE_URL | PostgreSQL连接串 | - |
+| DATABASE_URL | 当前本地基线为 SQLite 文件连接；PostgreSQL 发布配置未验收 | - |
 | JWT_SECRET | JWT签名密钥 | - |
 | JWT_EXPIRES_IN | JWT过期时间 | 7d |
 | PORT | 后端端口 | 3000 |

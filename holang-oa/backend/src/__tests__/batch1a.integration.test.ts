@@ -29,6 +29,7 @@ beforeAll(async () => {
 
   const specs = [
     { key: 'internal', role: ROLES.INTERNAL_SALES, wecom: 'wb_b1a_internal' },
+    { key: 'internalPeer', role: ROLES.INTERNAL_SALES, wecom: 'wb_b1a_internal_peer' },
     { key: 'external', role: ROLES.EXTERNAL_SALES, wecom: 'wb_b1a_external' },
     { key: 'admin', role: ROLES.ADMIN, wecom: 'wb_b1a_admin' },
   ];
@@ -43,7 +44,11 @@ beforeAll(async () => {
   await prisma.customer.create({ data: { companyName: `${MARK}_内销公海`, salesType: 'INTERNAL', inPublicPool: true, ownerId: null } });
   await prisma.customer.create({ data: { companyName: `${MARK}_外销公海`, salesType: 'EXTERNAL', inPublicPool: true, ownerId: null } });
   // 一个内销客户用于建商机/报价
-  await prisma.customer.create({ data: { companyName: `${MARK}_内销客户`, salesType: 'INTERNAL' } });
+  await prisma.customer.create({ data: {
+    companyName: `${MARK}_内销客户`,
+    salesType: 'INTERNAL',
+    salesOwnerId: seeds.internal.id,
+  } });
 });
 
 afterAll(async () => {
@@ -138,6 +143,41 @@ describe('CR-03 客户与代理商搜索', () => {
     expect(byCode.list[0].id).toBe(last.list[0].id);
   });
 
+  it('销售传入他人负责人或另一销售域时仍只能看本人本域客户', async () => {
+    const query = `${MARK}_越权查询`;
+    await prisma.customer.create({ data: {
+      companyName: query,
+      salesType: 'EXTERNAL',
+      salesOwnerId: seeds.external.id,
+    } });
+    const res = await request(app).get('/api/v1/customers').query({
+      search: query,
+      salesOwnerId: seeds.external.id,
+      salesType: 'EXTERNAL',
+    }).set(auth('internal'));
+    expect(res.status).toBe(200);
+    expect(res.body.data.pagination.total).toBe(0);
+    expect(res.body.data.list).toEqual([]);
+  });
+
+  it('普通销售不能创建或改派同事名下客户', async () => {
+    const created = await request(app).post('/api/v1/customers').set(auth('internal')).send({
+      companyName: `${MARK}_越权客户创建`,
+      salesOwnerId: seeds.internalPeer.id,
+    });
+    expect(created.status).toBe(403);
+    const own = await prisma.customer.create({ data: {
+      companyName: `${MARK}_本人客户改派`,
+      salesType: 'INTERNAL',
+      salesOwnerId: seeds.internal.id,
+      ownerId: seeds.internal.id,
+    } });
+    const reassigned = await request(app).put(`/api/v1/customers/${own.id}`).set(auth('internal')).send({
+      salesOwnerId: seeds.internalPeer.id,
+    });
+    expect(reassigned.status).toBe(403);
+  });
+
   it('同一更新时间的代理商分页不重不漏', async () => {
     const prefix = `${MARK}_代理分页`;
     const ids = ['a', 'b', 'c'].map(suffix => `${seeds.internal.id}-${suffix}`);
@@ -206,11 +246,63 @@ describe('批次1-A 集成：商机/报价从0激活 + 域隔离', () => {
     expect(res.status).toBe(403);
   });
 
-  it('内销销售列商机 => 仅 INTERNAL', async () => {
-    const res = await request(app).get('/api/v1/opportunities').set(auth('internal'));
+  it('内销销售伪造外销筛选仍只能列 INTERNAL 商机', async () => {
+    const customer = await prisma.customer.create({ data: {
+      companyName: `${MARK}_外销筛选客户`,
+      salesType: 'EXTERNAL',
+      salesOwnerId: seeds.external.id,
+    } });
+    await prisma.opportunity.create({ data: {
+      name: `${MARK}_外销筛选商机`,
+      customerId: customer.id,
+      salesType: 'EXTERNAL',
+      salesOwnerId: seeds.external.id,
+      ownerId: seeds.external.id,
+      expectedAmount: 500,
+    } });
+    const res = await request(app).get('/api/v1/opportunities').query({
+      search: `${MARK}_外销筛选商机`,
+      salesType: 'EXTERNAL',
+    }).set(auth('internal'));
     expect(res.status).toBe(200);
     const list: any[] = res.body.data.list;
-    expect(list.every((o) => o.salesType === 'INTERNAL')).toBe(true);
+    expect(list).toEqual([]);
+  });
+
+  it('内销销售不能读取、修改或统计同域同事的商机', async () => {
+    const customer = await prisma.customer.create({ data: {
+      companyName: `${MARK}_同域同事客户`,
+      salesType: 'INTERNAL',
+      salesOwnerId: seeds.internalPeer.id,
+    } });
+    const created = await request(app).post('/api/v1/opportunities').set(auth('internal')).send({
+      name: `${MARK}_越权同域商机`,
+      customerId: customer.id,
+      expectedAmount: 500,
+    });
+    expect(created.status).toBe(403);
+    const opportunity = await prisma.opportunity.create({ data: {
+      name: `${MARK}_同域同事商机`,
+      customerId: customer.id,
+      salesType: 'INTERNAL',
+      salesOwnerId: seeds.internalPeer.id,
+      ownerId: seeds.internalPeer.id,
+      expectedAmount: 900,
+    } });
+    const list = await request(app).get('/api/v1/opportunities').query({
+      search: opportunity.name,
+      salesOwnerId: seeds.internalPeer.id,
+    }).set(auth('internal'));
+    expect(list.status).toBe(200);
+    expect(list.body.data.list).toEqual([]);
+    expect((await request(app).get(`/api/v1/opportunities/${opportunity.id}`).set(auth('internal'))).status).toBe(403);
+    expect((await request(app).put(`/api/v1/opportunities/${opportunity.id}`).set(auth('internal')).send({ stage: 'QUOTING' })).status).toBe(403);
+    const funnel = await request(app).get('/api/v1/opportunities/funnel/data').set(auth('internal'));
+    const forgedFunnel = await request(app).get('/api/v1/opportunities/funnel/data').query({ salesOwnerId: seeds.internalPeer.id }).set(auth('internal'));
+    expect(forgedFunnel.body.data).toEqual(funnel.body.data);
+    const forecast = await request(app).get('/api/v1/opportunities/forecast/data').set(auth('internal'));
+    const forgedForecast = await request(app).get('/api/v1/opportunities/forecast/data').query({ salesOwnerId: seeds.internalPeer.id }).set(auth('internal'));
+    expect(forgedForecast.body.data).toEqual(forecast.body.data);
   });
 
   it('内销销售建报价（需产品） => 成功', async () => {
