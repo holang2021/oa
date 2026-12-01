@@ -1,10 +1,21 @@
-import { Router } from 'express';
-import { authenticate, AuthRequest } from '../middleware/auth';
+import { Router, type Response, type NextFunction } from 'express';
+import { authenticate as authenticateUser, AuthRequest } from '../middleware/auth';
 import { authorize, requireExporter } from '../middleware/rbac';
 import { enforceSalesTypeScope } from '../middleware/salesType';
 import * as customerController from '../controllers/customer.controller';
 
 const router = Router();
+
+function authenticate(req: AuthRequest, res: Response, next: NextFunction) {
+  return authenticateUser(req, res, error => {
+    if (error) return next(error);
+    if (req.user?.role === 'EXTERNAL_LEAD' && (req.method !== 'GET' || !['/', '/:id'].includes(req.route.path))) {
+      res.status(403).json({ code: 403, message: '外销主管仅可查阅团队客户资料', data: null });
+      return;
+    }
+    next();
+  });
+}
 
 /**
  * 客户主数据接口统一挂载销售域隔离（D1/D4 复用 Phase1 B1）。

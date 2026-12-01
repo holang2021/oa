@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { Plus, Search, Edit, Trash2, ChevronLeft, ChevronRight, Phone, Mail, Loader2, Undo2, X } from 'lucide-react'
 import { getCustomers, getPoolCustomers, claimCustomer, returnCustomer, type Customer } from '../services/customerService'
@@ -28,7 +28,8 @@ export default function Customers() {
   const basePath = isExportRoute ? '/export' : '/domestic'
   const salesType = isExportRoute ? 'EXTERNAL' : 'INTERNAL'
 
-  const [allCustomers, setAllCustomers] = useState<Customer[]>([])
+  const [countries, setCountries] = useState<string[]>([])
+  const latestCustomerRequest = useRef(0)
   const [countryFilter, setCountryFilter] = useState('')
   const [lineFilter, setLineFilter] = useState('')  // 业务线筛选：工业 INDUSTRIAL / 零售 RETAIL
 
@@ -42,20 +43,31 @@ export default function Customers() {
   // 我的客户 退回提示
   const [mineMsg, setMineMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
-  // 国家选项（去重）
-  const countries = Array.from(new Set(allCustomers.map(c => c.country).filter((v): v is string => !!v))).sort((a, b) => a.localeCompare(b, 'zh'))
-
-  // 拉取「我的客户」（前端做国家筛选 + 分页）
   const loadCustomers = async () => {
+    const requestId = ++latestCustomerRequest.current
     setLoading(true)
     setError('')
     try {
-      const result = await getCustomers({ page: 1, pageSize: 999, search, salesType })
-      setAllCustomers(result.list)
+      const result = await getCustomers({ page, pageSize, search, salesType, country: countryFilter,
+        businessLine: lineFilter, includeCountries: true })
+      if (requestId !== latestCustomerRequest.current) return
+      if (!result.ok) {
+        setError('加载数据失败')
+        return
+      }
+      const lastPage = Math.max(1, result.pagination.totalPages)
+      setTotal(result.pagination.total)
+      setTotalPages(lastPage)
+      setCountries(result.countries)
+      if (page > lastPage) {
+        setPage(lastPage)
+        return
+      }
+      setCustomers(result.list)
     } catch {
-      setError('加载数据失败')
+      if (requestId === latestCustomerRequest.current) setError('加载数据失败')
     } finally {
-      setLoading(false)
+      if (requestId === latestCustomerRequest.current) setLoading(false)
     }
   }
 
@@ -79,23 +91,8 @@ export default function Customers() {
     setDeleteId(null)
     if (tab === 'mine') loadCustomers()
     else loadPool()
-  }, [tab, search, salesType])
-
-  // 后端已按 salesType 严格隔离，这里仅做国家 / 业务线筛选 + 分页（仅我的客户 tab）
-  useEffect(() => {
-    const filtered = allCustomers.filter(c =>
-      (countryFilter === '' || c.country === countryFilter) &&
-      (lineFilter === '' || c.businessLine === lineFilter)
-    )
-    const tp = Math.ceil(filtered.length / pageSize) || 1
-    setTotal(filtered.length)
-    setTotalPages(tp)
-    const validPage = Math.min(page, tp)
-    if (validPage !== page) setPage(validPage)
-    const start = (validPage - 1) * pageSize
-    const end = start + pageSize
-    setCustomers(filtered.slice(start, end))
-  }, [allCustomers, page, countryFilter, lineFilter])
+    return () => { latestCustomerRequest.current++ }
+  }, [tab, search, salesType, page, countryFilter, lineFilter])
 
   const handleDelete = (id: string) => {
     // TODO: 调用后端删除 API
@@ -210,7 +207,7 @@ export default function Customers() {
                 type="text"
                 value={search}
                 onChange={(e) => { setSearch(e.target.value); setPage(1) }}
-                placeholder="找客户：公司名、简称、联系人、客户编号"
+                placeholder="找客户：公司名片段、联系人、客户编号"
                 className="h-11 w-full rounded-lg border border-gray-200 bg-white pl-10 pr-10 text-sm text-gray-700 outline-none transition-shadow placeholder:text-gray-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-100"
               />
               {search && (
@@ -225,6 +222,7 @@ export default function Customers() {
               className="input-field lg:w-44"
             >
               <option value="">全部国家</option>
+              {countryFilter && !countries.includes(countryFilter) && <option value={countryFilter}>{countryFilter}</option>}
               {countries.map((co) => (
                 <option key={co} value={co}>{co}</option>
               ))}

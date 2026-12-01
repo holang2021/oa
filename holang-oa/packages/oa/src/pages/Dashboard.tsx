@@ -8,7 +8,8 @@ import {
   ChevronUp, ChevronDown, LayoutTemplate,
   Maximize2, Move, ExternalLink, RefreshCcw
 } from 'lucide-react'
-import { dashboardService, DashStats, PipelineItem, ActivityItem, SalesRankItem } from '../services/dashboardService'
+import { dashboardService, DashStats, PipelineItem, ActivityItem } from '../services/dashboardService'
+import PersonalMonthlySales from '../components/PersonalMonthlySales'
 
 // 解码数据库存储的 HTML 实体（客户名/跟进内容里的 &amp; 等）
 function decodeHtml(s?: string | null): string {
@@ -181,7 +182,7 @@ export default function Dashboard() {
   })
   const [showEditor, setShowEditor] = useState(false)
   const [customForm, setCustomForm] = useState<{ open: boolean; title: string; url: string }>({ open: false, title: '', url: '' })
-  const [dash, setDash] = useState<{ stats?: DashStats; pipeline?: PipelineItem[]; activities?: ActivityItem[]; ranking?: SalesRankItem[] }>({})
+  const [dash, setDash] = useState<{ stats?: DashStats; pipeline?: PipelineItem[]; activities?: ActivityItem[] }>({})
   const [dashLoading, setDashLoading] = useState(true)
   const [dashError, setDashError] = useState('')
   const loadDashboard = useCallback(() => {
@@ -192,15 +193,13 @@ export default function Dashboard() {
       dashboardService.getStats(),
       dashboardService.getPipelineSummary(),
       dashboardService.getRecentActivities(),
-      dashboardService.getSalesRanking(),
-    ]).then(([s, p, a, r]) => {
+    ]).then(([s, p, a]) => {
       if (!alive) return
-      const failed = [s, p, a, r].find((resp) => resp.code !== 0)
+      const failed = [s, p, a].find((resp) => resp.code !== 0)
       setDash({
         stats: s.code === 0 ? s.data : undefined,
         pipeline: p.code === 0 ? p.data : undefined,
         activities: a.code === 0 ? a.data : undefined,
-        ranking: r.code === 0 ? r.data : undefined,
       })
       setDashError(failed ? failed.message || '工作台数据加载失败' : '')
       setDashLoading(false)
@@ -515,7 +514,7 @@ function WidgetContent({ widget, t, dash, loading }: { widget: LayoutItem; t: (k
     case 'my_customers':
       return <CustomerWidget t={t} customers={stats?.recentCustomers} loading={loading} />
     case 'stats':
-      return <StatsWidget t={t} stats={stats} loading={loading} />
+      return <div className="space-y-3"><StatsWidget t={t} stats={stats} loading={loading} /><PersonalMonthlySales /></div>
     case 'pipeline':
       return <PipelineWidget t={t} pipeline={pipeline} loading={loading} />
     case 'recent_activity':

@@ -161,7 +161,7 @@ export const getPartners = async (req: AuthRequest, res: Response, next: NextFun
     const total = await prisma.customer.count({ where });
     const rows = await prisma.customer.findMany({
       where,
-      orderBy: { updatedAt: 'desc' },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
       skip: (pageNum - 1) * pageSizeNum,
       take: pageSizeNum,
       include: customerInclude,

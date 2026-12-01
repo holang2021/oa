@@ -45,8 +45,25 @@ model User {
   pis               Pi[]          @relation("UserPis")
   // 邮件归集：绑定公司企业邮箱的业务归属人（业务员）
   emailBindings     EmailBinding[]
+  reportingLine     EmployeeReportingLine?  @relation("ReportingEmployee")
+  wecomReports      EmployeeReportingLine[] @relation("ReportingWecomManager")
+  overrideReports   EmployeeReportingLine[] @relation("ReportingOverrideManager")
 
   @@map("users")
+}
+
+model EmployeeReportingLine {
+  employeeId        String   @id @map("employee_id")
+  wecomManagerId    String?  @map("wecom_manager_id")
+  overrideActive    Boolean  @default(false) @map("override_active")
+  overrideManagerId String?  @map("override_manager_id")
+  employee          User     @relation("ReportingEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  wecomManager      User?    @relation("ReportingWecomManager", fields: [wecomManagerId], references: [id], onDelete: Restrict)
+  overrideManager   User?    @relation("ReportingOverrideManager", fields: [overrideManagerId], references: [id], onDelete: Restrict)
+
+  @@index([wecomManagerId])
+  @@index([overrideManagerId])
+  @@map("employee_reporting_lines")
 }
 
 // ============================================================

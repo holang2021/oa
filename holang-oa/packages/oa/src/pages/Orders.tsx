@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
+import { orderNetLabel, orderNetTotal } from '../services/orderMoney'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { Plus, Search, Filter, Eye, Pencil, Loader2, Calendar, MapPin, Building2, Hash } from 'lucide-react'
 import { getOrders, type Order } from '../services/orderService'
@@ -176,7 +177,7 @@ export default function Orders() {
     return Array.from(s).filter(Boolean).sort()
   }, [filtered, salesType])
 
-  const totalAmount = filtered.reduce((s, o) => s + (o.amount || 0), 0)
+  const summary = (rows: Order[]) => orderNetTotal(rows, isExportRoute)
 
   return (
     <div className="space-y-5">
@@ -295,7 +296,7 @@ export default function Orders() {
               {year} 年订单 <span className="text-sm font-normal text-gray-400">（{list.length} 笔）</span>
             </h2>
             <span className="text-sm text-brand-600 font-semibold">
-              ¥{list.reduce((s, o) => s + (o.amount || 0), 0).toLocaleString()}
+              未税 {summary(list)}
             </span>
           </div>
           <div className="space-y-3">
@@ -331,7 +332,7 @@ export default function Orders() {
                     </div>
                   </div>
                   <div className="flex flex-col items-end gap-0.5 shrink-0">
-                    <span className="text-lg font-bold text-brand-600">¥{(o.amount || 0).toLocaleString()}</span>
+                    <span className="text-lg font-bold text-brand-600">{!isExportRoute && `含税 ¥${o.amount.toLocaleString()} · `}未税 {orderNetLabel(o, isExportRoute)}</span>
                     <div className="flex items-center gap-1">
                       <button onClick={e => { e.stopPropagation(); navigate(`${basePath}/customers/${o.customerId}`) }} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400" title="查看客户">
                         <Eye size={15} />
@@ -363,8 +364,8 @@ export default function Orders() {
             <div className="text-lg font-bold text-gray-900 mt-0.5">{filtered.length}</div>
           </div>
           <div className="bg-gray-50 rounded-lg p-3 text-center">
-            <div className="text-xs text-gray-400">订单总额</div>
-            <div className="text-lg font-bold text-brand-600 mt-0.5">¥{totalAmount.toLocaleString()}</div>
+            <div className="text-xs text-gray-400">{isExportRoute ? '订单未税金额（PI 原币，非月度业绩）' : '订单未税金额（非月度业绩）'}</div>
+            <div className="text-lg font-bold text-brand-600 mt-0.5">{summary(filtered)}</div>
           </div>
           <div className="bg-gray-50 rounded-lg p-3 text-center">
             <div className="text-xs text-gray-400">年份数</div>

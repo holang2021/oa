@@ -76,6 +76,8 @@ function loadRoles(): Role[] {
       const idx = merged.findIndex((d) => d.id === sv.id)
       if (idx !== -1) {
         merged[idx] = { ...merged[idx], ...sv }
+        if (sv.id === 'sales') merged[idx].canCreateOwnExportDraft = sv.canCreateOwnExportDraft === true
+        if (sv.id === 'sales_manager') merged[idx].canReviewDirectExports = sv.canReviewDirectExports === true
       } else {
         merged.push(sv)
       }
@@ -321,7 +323,14 @@ export function canAccessPage(path: string): boolean {
     return getViewMode() === 'admin' && role?.id === 'admin'
   }
   if (!role) return false
+  if (getCurrentUser()?.role === 'EXTERNAL_LEAD' && /^\/export\/(orders|customers)(\/|$)/.test(path)) {
+    return role.canReviewDirectExports === true && role.actionPermissions.includes('view') &&
+      /^\/export\/(orders|customers)(\/(?!new$)[^/]+)?$/.test(path)
+  }
   if (role.id === 'admin') return true
+  if (getCurrentUser()?.role === 'EXTERNAL_SALES' && role.canCreateOwnExportDraft &&
+      role.actionPermissions.includes('view') && role.actionPermissions.includes('create') &&
+      (path === '/export/opportunities' || path === '/export/orders/new')) return true
   const perms = role.menuPermissions as ReadonlyArray<string>
   return perms.includes(path) || perms.includes(getBaseRoute(path))
 }

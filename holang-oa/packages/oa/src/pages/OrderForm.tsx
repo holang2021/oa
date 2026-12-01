@@ -4,6 +4,8 @@ import { ArrowLeft, Save, Loader2 } from 'lucide-react'
 import { createOrder, updateOrder, getOrderById, type Order } from '../services/orderService'
 import { getCustomerById, getCustomers } from '../services/customerService'
 import { getQuotes } from '../services/quoteService'
+import { getDomesticOrderContracts, type Contract } from '../services/contractService'
+import { getConfirmedOrderPis, type ProformaInvoice } from '../services/piService'
 import { getOpportunityById, type Opportunity } from '../services/opportunityService'
 import { useI18n } from '../i18n/I18nContext'
 
@@ -16,7 +18,8 @@ const emptyForm = (): Order => ({
   amountWithoutTax: 0,
   status: 'pending',
   salesPerson: '',
-  createdAt: new Date().toISOString().split('T')[0],
+  createdAt: '',
+  orderDate: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date()),
   deliveryDate: '',
   businessLine: '',
   approvalStatus: 'pending',
@@ -61,6 +64,7 @@ export default function OrderForm() {
   const basePath = isExportRoute ? '/export' : '/domestic'
   const prefilledCustomerId = searchParams.get('customerId') || ''
   const prefilledOpportunityId = searchParams.get('opportunityId') || ''
+  const isManualNewOrder = !isEdit && !prefilledOpportunityId
   const returnTo = searchParams.get('returnTo') || ''
   const safeReturnTo = returnTo.startsWith(`${basePath}/`) ? returnTo : `${basePath}/orders`
 
@@ -70,6 +74,61 @@ export default function OrderForm() {
   const [customerList, setCustomerList] = useState<{id:string;name:string;code:string}[]>([])
   const [quoteList, setQuoteList] = useState<{id:string;code:string;customerId:string;amount:number}[]>([])
   const [sourceOpportunity, setSourceOpportunity] = useState<Opportunity | null>(null)
+  const needsContract = !isEdit && !isExportRoute
+  const needsPi = !isEdit && isExportRoute
+  const lockSourceCustomer = needsContract && !!prefilledOpportunityId
+  const sourceCustomerId = sourceOpportunity?.id === prefilledOpportunityId
+    ? sourceOpportunity.customerId || sourceOpportunity.customer?.id : undefined
+  const sourceCustomerReady = !lockSourceCustomer || (!!sourceCustomerId && sourceCustomerId === form.customerId)
+  const [contractId, setContractId] = useState('')
+  const [contractResult, setContractResult] = useState<{ customerId: string; list: Contract[]; error?: string } | null>(null)
+  const [contractRetry, setContractRetry] = useState(0)
+  const currentContracts = contractResult?.customerId === form.customerId ? contractResult : null
+  const selectedContract = needsContract ? currentContracts?.list.find(contract => contract.id === contractId) : undefined
+  const differentContractAmount = selectedContract && selectedContract.amount > 0 && form.amount > 0 &&
+    Math.round(selectedContract.amount * 100) !== Math.round(form.amount * 100)
+  const [piId, setPiId] = useState('')
+  const [piResult, setPiResult] = useState<{ customerId: string; list: ProformaInvoice[]; error?: string } | null>(null)
+  const [piRetry, setPiRetry] = useState(0)
+  const currentPis = piResult?.customerId === form.customerId ? piResult : null
+  const selectedPi = currentPis?.list.find(invoice => invoice.id === piId)
+  const currency = selectedPi?.currency
+  const selectedPiCurrency = currency && /^[A-Z]{3}$/.test(currency) && currency !== 'XXX' && currency !== 'XTS' ? currency : null
+
+  const resetPiPrice = (nextPiId: string) => {
+    setPiId(nextPiId)
+    setForm(prev => ({ ...prev, amount: 0, amountWithoutTax: 0 }))
+  }
+
+  useEffect(() => {
+    let active = true
+    const customerId = form.customerId
+    if (needsPi) resetPiPrice('')
+    setPiResult(null)
+    if (needsPi && customerId) {
+      getConfirmedOrderPis(customerId).then(list => {
+        if (active) setPiResult({ customerId, list })
+      }).catch(() => {
+        if (active) setPiResult({ customerId, list: [], error: 'PI 加载失败' })
+      })
+    }
+    return () => { active = false }
+  }, [needsPi, form.customerId, piRetry])
+
+  useEffect(() => {
+    let active = true
+    const customerId = form.customerId
+    setContractId('')
+    setContractResult(null)
+    if (needsContract && customerId) {
+      getDomesticOrderContracts(customerId).then(list => {
+        if (active) setContractResult({ customerId, list })
+      }).catch(() => {
+        if (active) setContractResult({ customerId, list: [], error: '合同加载失败' })
+      })
+    }
+    return () => { active = false }
+  }, [needsContract, form.customerId, contractRetry])
 
   useEffect(() => {
     getCustomers({ pageSize: 500 }).then(async res => {
@@ -90,36 +149,43 @@ export default function OrderForm() {
   }, [prefilledCustomerId])
 
   useEffect(() => {
+    let active = true
+    setSourceOpportunity(null)
     if (isEdit && id) {
       setLoading(true)
       getOrderById(id).then(o => {
+        if (!active) return
         if (o) setForm(o as Order)
         setLoading(false)
-      }).catch(() => setLoading(false))
+      }).catch(() => { if (active) setLoading(false) })
     } else if (prefilledOpportunityId) {
+      setLoading(false)
       getOpportunityById(prefilledOpportunityId).then(opp => {
+        if (!active) return
         setSourceOpportunity(opp)
         if (!opp) {
-          setForm(prev => ({ ...prev, code: '', customerId: prefilledCustomerId || prev.customerId }))
+          setForm(prev => ({ ...prev, code: '', customerId: lockSourceCustomer ? '' : prefilledCustomerId || prev.customerId }))
           return
         }
-        const amount = opp.expectedAmount || 0
+        const amount = isExportRoute ? 0 : opp.expectedAmount || 0
         setForm(prev => ({
           ...prev,
           code: '',
-          customerId: opp.customerId || prefilledCustomerId || prev.customerId,
-          amount,
-          amountWithoutTax: isExportRoute ? amount : Math.round((amount / (1 + (prev.taxRate || 0) / 100)) * 100) / 100,
+          customerId: lockSourceCustomer ? opp.customerId || opp.customer?.id || '' : opp.customerId || prefilledCustomerId || prev.customerId,
+          amount: isExportRoute ? amount : Math.round(amount * (100 + (prev.taxRate ?? 0))) / 100,
+          amountWithoutTax: amount,
           specialReq: opp.description ? `来自商机：${opp.name}\n${opp.description}` : prev.specialReq,
         }))
       }).catch(() => {
-        setForm(prev => ({ ...prev, code: '', customerId: prefilledCustomerId || prev.customerId }))
+        if (active) setForm(prev => ({ ...prev, code: '', customerId: lockSourceCustomer ? '' : prefilledCustomerId || prev.customerId }))
       })
     } else {
+      setLoading(false)
       // 新建订单不预填单号：留空由后端统一编码(OR+year+6位)，避免前端假号同日重号
       setForm(prev => ({ ...prev, code: '', customerId: prefilledCustomerId || prev.customerId }))
     }
-  }, [id, isEdit, isExportRoute, prefilledCustomerId, prefilledOpportunityId])
+    return () => { active = false }
+  }, [id, isEdit, isExportRoute, lockSourceCustomer, prefilledCustomerId, prefilledOpportunityId])
 
   const update = (field: keyof Order, value: any) => {
     setForm(prev => ({ ...prev, [field]: value }))
@@ -130,19 +196,29 @@ export default function OrderForm() {
   }
 
   const handleSave = async () => {
+    if (!sourceCustomerReady) { alert('无法核实来源商机的客户，请返回商机重试'); return }
     if (!form.customerId) { alert('请选择客户'); return }
+    if (!isEdit && !form.orderDate) { alert('请选择下单日期'); return }
+    if (needsPi && !selectedPi) { alert('请选择该客户已确认的外销 PI'); return }
+    if (needsPi && !selectedPiCurrency) { alert('所选 PI 的原币待核，请先核对币种'); return }
     if (!form.amount || form.amount <= 0) { alert('请输入订单金额'); return }
+    if (needsContract && !selectedContract) {
+      alert('请选择该客户已确认的内销合同')
+      return
+    }
     setSaving(true)
     try {
       const payload: any = {
         customerId: form.customerId,
+        ...(needsContract ? { contractId } : {}),
+        ...(needsPi ? { piId } : {}),
         orderCode: form.code,
-        amount: isExportRoute ? form.amountWithoutTax : form.amount,
-        amountWithoutTax: isExportRoute ? form.amountWithoutTax : (form.amountWithoutTax || Math.round((form.amount / (1 + (form.taxRate || 0) / 100)) * 100) / 100),
+        amount: isExportRoute ? form.amountWithoutTax ?? form.amount : form.amount,
+        amountWithoutTax: form.amountWithoutTax ?? undefined,
         status: form.status,
         salesPerson: form.salesPerson,
         businessLine: form.businessLine,
-        orderDate: form.createdAt ? new Date(form.createdAt) : new Date(),
+        orderDate: form.orderDate || null,
         deliveryDate: form.deliveryDate || null,
         expectedDeliveryDate: form.expectedDeliveryDate || null,
         contractEntity: form.contractEntity,
@@ -156,12 +232,19 @@ export default function OrderForm() {
         specialReq: form.specialReq,
         opportunityId: prefilledOpportunityId || undefined,
         discount: form.discount,
-        taxRate: isExportRoute ? 0 : form.taxRate,
+        taxRate: isExportRoute ? (isEdit && form.amountWithoutTax == null ? undefined : 0) : form.taxRate ?? undefined,
       }
       if (isEdit && id) {
         await updateOrder(id, payload)
       } else {
-        await createOrder(payload)
+        const result = await createOrder(payload)
+        if (result && result.code !== 0) {
+          throw new Error(result.message || '服务器未接受建单请求')
+        }
+        if (typeof result?.data?.id !== 'string' || !result.data.id.trim()) {
+          alert('未收到有效的订单 ID，无法确认是否已建单。请先核对订单列表，避免重复提交。')
+          return
+        }
       }
       navigate(safeReturnTo)
     } catch (err: any) {
@@ -186,7 +269,7 @@ export default function OrderForm() {
           <div className="rounded-lg border border-green-100 bg-green-50 px-3 py-2 text-sm text-green-800">
             <div className="font-medium">由商机转订单：{sourceOpportunity.name}</div>
             <div className="mt-1 text-xs leading-5 text-green-700">
-              预测金额已预填，订单金额、税率、优惠和交付信息仍需按最终合同确认。
+              {isExportRoute ? '商机预测额不计入订单。请选已确认的 PI，按其原币填写本次订单未税金额。' : '预测金额按未税预填，仅供核对；订单金额、税率、优惠和交付信息以最终合同为准。'}
               {sourceOpportunity.productIntents?.length ? ` 意向产品：${sourceOpportunity.productIntents.map(item => item.product ? `${item.product.name}${item.product.model ? ` (${item.product.model})` : ''}` : item.productId).join('、')}` : ' 暂无意向产品。'}
             </div>
           </div>
@@ -197,16 +280,50 @@ export default function OrderForm() {
             <input type="text" value={form.code || '（保存后自动生成）'} disabled className="input bg-gray-50 text-sm" placeholder="保存后自动生成" />
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">客户 *</label>
+            <label htmlFor="order-customer" className="block text-xs font-medium text-gray-500 mb-1">客户 *</label>
             <select
-              value={form.customerId}
+              id="order-customer"
+              disabled={lockSourceCustomer}
+              value={lockSourceCustomer ? sourceCustomerId || '' : form.customerId}
               onChange={e => update('customerId', e.target.value)}
               className="input text-sm"
             >
-              <option value="">请选择客户</option>
-              {customerList.map(c => <option key={c.id} value={c.id}>{c.name} ({c.code})</option>)}
+              <option value="">{lockSourceCustomer ? '尚未核实来源客户' : '请选择客户'}</option>
+              {lockSourceCustomer
+                ? sourceCustomerId && <option value={sourceCustomerId}>{sourceOpportunity?.customer?.companyName || customerList.find(customer => customer.id === sourceCustomerId)?.name || sourceCustomerId}</option>
+                : customerList.map(c => <option key={c.id} value={c.id}>{c.name} ({c.code})</option>)}
             </select>
+            {lockSourceCustomer && <p className="mt-1 text-xs text-gray-500">{sourceCustomerReady ? '客户由来源商机确定，不可更改。' : '核实来源客户后才能保存；若一直未能核实，请返回商机重试。'}</p>}
           </div>
+          {needsContract && (
+            <div>
+              <label htmlFor="order-contract" className="block text-xs font-medium text-gray-500 mb-1">已确认的内销合同 *</label>
+              <select id="order-contract" className="input text-sm" value={contractId}
+                onChange={event => setContractId(event.target.value)} disabled={!currentContracts?.list.length}>
+                <option value="">{!form.customerId ? '请先选择客户' : !currentContracts ? '正在加载合同…' :
+                  currentContracts.error || (currentContracts.list.length ? '请选择合同' : '该客户暂无已确认的内销合同')}</option>
+                {currentContracts?.list.map(contract => (
+                  <option key={contract.id} value={contract.id}>{contract.contractNo || contract.id} · ¥{contract.amount.toLocaleString()}</option>
+                ))}
+              </select>
+              {currentContracts?.error && <button type="button" className="text-sm text-brand-600" onClick={() => setContractRetry(value => value + 1)}>重新加载合同</button>}
+              {differentContractAmount && <p role="status" aria-label="内销订单金额核对" className="mt-1 text-xs text-amber-700">
+                合同记录金额 ¥{selectedContract.amount.toLocaleString('zh-CN')}，本单含税金额 ¥{form.amount.toLocaleString('zh-CN')}。金额不同，请核对签约单据、计税口径和本次下单金额。
+              </p>}
+            </div>
+          )}
+          {needsPi && (
+            <div>
+              <label htmlFor="order-pi" className="block text-xs font-medium text-gray-500 mb-1">已确认的外销 PI *</label>
+              <select id="order-pi" className="input text-sm" value={piId}
+                onChange={event => resetPiPrice(event.target.value)} disabled={!currentPis?.list.length}>
+                <option value="">{!form.customerId ? '请先选择客户' : !currentPis ? '正在加载 PI…' :
+                  currentPis.error || (currentPis.list.length ? '请选择 PI' : '该客户暂无已确认的外销 PI')}</option>
+                {currentPis?.list.map(invoice => <option key={invoice.id} value={invoice.id}>{invoice.piNo || invoice.id} · {invoice.currency || '币种待核'}</option>)}
+              </select>
+              {currentPis?.error && <button type="button" className="text-sm text-brand-600" onClick={() => setPiRetry(value => value + 1)}>重新加载 PI</button>}
+            </div>
+          )}
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">关联报价</label>
             <select
@@ -216,15 +333,16 @@ export default function OrderForm() {
             >
               <option value="">请选择报价（可选）</option>
               {quoteList.filter(q => q.customerId === form.customerId).map(q => (
-                <option key={q.id} value={q.id}>{q.code} - ¥{q.amount.toLocaleString()}</option>
+                <option key={q.id} value={q.id}>{isExportRoute ? q.code : `${q.code} - ¥${q.amount.toLocaleString()}`}</option>
               ))}
             </select>
           </div>
           {isExportRoute ? (
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-gray-500 mb-1">合同金额（未税）*</label>
+              <label className="block text-xs font-medium text-gray-500 mb-1">合同金额（未税，PI 原币：{(needsPi ? selectedPiCurrency : form.piCurrency) || '待核'}）*</label>
               <input
                 type="number"
+                disabled={needsPi && !selectedPiCurrency}
                 value={form.amountWithoutTax || ''}
                 onChange={e => {
                   const v = parseFloat(e.target.value) || 0
@@ -234,14 +352,14 @@ export default function OrderForm() {
                 className="input text-sm"
                 placeholder="请输入未税合同金额"
               />
-              <p className="mt-1 text-[11px] text-amber-500">外销合同均为未税价格，不计税、无含税选项</p>
+              <p className="mt-1 text-[11px] text-amber-500">{needsPi ? '请按所选 PI 的原币填写本次未税金额；更换 PI 后须重新填写。' : '外销合同均为未税价格，不计税、无含税选项'}</p>
             </div>
           ) : (
             <>
               <div>
                 <label className="block text-xs font-medium text-gray-500 mb-1">计税方式 *</label>
                 <select
-                  value={String(form.taxRate ?? 13)}
+                  value={form.taxRate == null ? '' : String(form.taxRate)}
                   onChange={e => {
                     const v = Number(e.target.value)
                     update('taxRate', v)
@@ -250,6 +368,7 @@ export default function OrderForm() {
                   }}
                   className="input text-sm"
                 >
+                  {form.taxRate == null && <option value="">税率待核</option>}
                   <option value="13">增值税 13%</option>
                   <option value="6">增值税 6%</option>
                   <option value="0">未税（无税）</option>
@@ -269,6 +388,7 @@ export default function OrderForm() {
                     className="input text-sm"
                     placeholder="请输入未税合同金额"
                   />
+                  <p className="mt-1 text-xs text-gray-500">含税合同额：¥{form.amount.toLocaleString()}（零税率，与未税金额相同）</p>
                 </div>
               ) : (
                 <>
@@ -280,7 +400,7 @@ export default function OrderForm() {
                       onChange={e => {
                         const v = parseFloat(e.target.value) || 0
                         update('amount', v)
-                        update('amountWithoutTax', Math.round((v / (1 + (form.taxRate || 0) / 100)) * 100) / 100)
+                        update('amountWithoutTax', form.taxRate == null ? null : Math.round((v / (1 + form.taxRate / 100)) * 100) / 100)
                       }}
                       className="input text-sm"
                       placeholder="请输入含税合同金额"
@@ -290,7 +410,7 @@ export default function OrderForm() {
                     <label className="block text-xs font-medium text-gray-500 mb-1">未税金额（自动计算）</label>
                     <input
                       type="number"
-                      value={Math.round((form.amount / (1 + (form.taxRate || 0) / 100)) * 100) / 100}
+                      value={form.amountWithoutTax ?? ''}
                       className="input text-sm bg-gray-50"
                       disabled
                     />
@@ -326,8 +446,8 @@ export default function OrderForm() {
             <label className="block text-xs font-medium text-gray-500 mb-1">下单日期 *</label>
             <input
               type="date"
-              value={form.createdAt}
-              onChange={e => update('createdAt', e.target.value)}
+              value={form.orderDate?.slice(0, 10) || ''}
+              onChange={e => update('orderDate', e.target.value)}
               className="input text-sm"
             />
           </div>
@@ -350,14 +470,21 @@ export default function OrderForm() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">销售负责人</label>
+            <label htmlFor="order-sales-person" className="block text-xs font-medium text-gray-500 mb-1">销售负责人</label>
             <input
+              id="order-sales-person"
+              aria-describedby={isManualNewOrder ? 'order-sales-person-hint' : undefined}
               type="text"
               value={form.salesPerson}
               onChange={e => update('salesPerson', e.target.value)}
               className="input text-sm"
               placeholder="请输入销售负责人"
             />
+            {isManualNewOrder && (
+              <p id="order-sales-person-hint" className="mt-1 text-xs leading-5 text-gray-600">
+                只填姓名不能确定业绩归属。订单确认后显示“负责人待核”，不计入任何人的业绩或奖金基数。
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -496,7 +623,7 @@ export default function OrderForm() {
         <button onClick={goBack} className="btn-secondary text-sm">取消</button>
         <button
           onClick={handleSave}
-          disabled={saving}
+          disabled={saving || !sourceCustomerReady}
           className="btn-primary text-sm inline-flex items-center gap-1.5"
         >
           <Save size={15} />

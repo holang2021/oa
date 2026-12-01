@@ -70,6 +70,23 @@ describe('D3 单元：商机新建 + 服务端域强制', () => {
     expect(opp.productIntents.map((item: any) => item.productId)).toEqual([productAId, productBId]);
   });
 
+  it('编辑同一商机：省略竞品和产品保留原值，显式清空后不再读出旧值', async () => {
+    const seller = ctx('INTERNAL');
+    const created = await oppService.createOpportunity({
+      name: `${MARK}_编辑回读`, customerId: internalCustId, expectedAmount: 200,
+      competitorInfo: '模拟竞品甲', productIntentIds: [productAId, productBId],
+    }, seller);
+    await oppService.updateOpportunity(created.id, { stage: 'QUOTING' }, seller);
+    const retained = await oppService.getOpportunity(created.id, seller);
+    expect(retained).toMatchObject({ id: created.id, stage: 'QUOTING', competitorInfo: '模拟竞品甲' });
+    expect(retained.productIntents.map(item => item.productId)).toEqual([productAId, productBId]);
+
+    await oppService.updateOpportunity(created.id, { competitorInfo: '', productIntentIds: [] }, seller);
+    const cleared = await oppService.getOpportunity(created.id, seller);
+    expect(cleared).toMatchObject({ id: created.id, stage: 'QUOTING', competitorInfo: '', productId: null });
+    expect(cleared.productIntents).toEqual([]);
+  });
+
   it('内销销售在外销客户下建商机 => 403 越权', async () => {
     let err: unknown;
     try {
@@ -88,6 +105,38 @@ describe('D3 单元：商机新建 + 服务端域强制', () => {
 });
 
 describe('D3 单元：商机列表/详情域过滤', () => {
+  it('CR-04 我的商机：认领前后按本人归属分页，不改变通用列表', async () => {
+    const seller = ctx('INTERNAL');
+    const colleague = ctx('INTERNAL', 'ut-opp-colleague');
+    const prefix = `${MARK}_我的页签`;
+    const base = { customerId: internalCustId, salesType: 'INTERNAL' };
+    const pooled = await prisma.opportunity.create({ data: { ...base, name: prefix + '_待认领', inPublicPool: true } });
+    const legacy = await prisma.opportunity.create({ data: { ...base, name: prefix + '_存量', salesOwnerId: seller.userId } });
+    const assigned = await prisma.opportunity.create({ data: { ...base, name: prefix + '_已分配', ownerId: colleague.userId, salesOwnerId: seller.userId } });
+    await prisma.opportunity.create({ data: { name: prefix + '_另一销售域', customerId: externalCustId, salesType: 'EXTERNAL', ownerId: seller.userId } });
+    const filter = { search: prefix, sortBy: 'name', sortOrder: 'asc' as const };
+    const ids = async (viewer: ServiceContext) => (await oppService.listOpportunities(filter, viewer, 'mine')).list.map(row => row.id);
+
+    expect((await oppService.listOpportunities(filter, seller)).total).toBe(3);
+    expect(await ids(seller)).toEqual([legacy.id]);
+    expect(await ids(colleague)).toEqual([assigned.id]);
+    expect((await oppService.listPool(seller, { search: prefix })).list.map(row => row.id)).toEqual([pooled.id]);
+
+    await oppService.claimOpportunityPool(pooled.id, seller);
+    expect((await oppService.listPool(seller, { search: prefix })).total).toBe(0);
+    expect(await ids(colleague)).toEqual([assigned.id]);
+    const mine = await ids(seller);
+    expect(new Set(mine)).toEqual(new Set([legacy.id, pooled.id]));
+    const second = await oppService.listOpportunities({ ...filter, skip: 1, take: 1 }, seller, 'mine');
+    expect(second.total).toBe(2);
+    expect(second.list.map(row => row.id)).toEqual(mine.slice(1));
+    expect((await oppService.listOpportunities({ search: prefix + '_已分配' }, seller, 'mine')).total).toBe(0);
+
+    await oppService.returnOpportunityPool(pooled.id, seller);
+    expect(await ids(seller)).toEqual([legacy.id]);
+    expect((await oppService.listPool(seller, { search: prefix })).list.map(row => row.id)).toEqual([pooled.id]);
+  });
+
   it('内销销售列表 => 仅 INTERNAL', async () => {
     const { list } = await oppService.listOpportunities({}, ctx('INTERNAL'));
     expect(list.length).toBeGreaterThan(0);

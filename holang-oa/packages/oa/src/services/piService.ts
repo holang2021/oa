@@ -7,6 +7,7 @@ import api, { PaginatedData } from './api'
 
 // 后端 Prisma 返回的原始 PI 数据
 export interface ProformaInvoiceRaw {
+  currency?: string | null
   id: string
   piNo?: string | null
   customerId?: string | null
@@ -20,6 +21,7 @@ export interface ProformaInvoiceRaw {
 
 // 前端使用的 PI 模型
 export interface ProformaInvoice {
+  currency?: string | null
   id: string
   piNo: string
   customerId: string | null
@@ -36,6 +38,7 @@ export function mapProformaInvoice(raw: ProformaInvoiceRaw): ProformaInvoice {
   return {
     id: raw.id,
     piNo: raw.piNo || '',
+    currency: raw.currency?.trim().toUpperCase() || null,
     customerId: raw.customerId ?? null,
     orderId: raw.orderId ?? null,
     salesType: raw.salesType || '',
@@ -53,16 +56,18 @@ export interface PiQuery {
   search?: string
   customerId?: string
   salesType?: string
+  status?: string
 }
 
 // 获取 PI 列表
-export async function getPis(params: PiQuery = {}) {
+async function getPiPage(params: PiQuery, requireSuccess = false) {
   const res = await api.get<PaginatedData<ProformaInvoiceRaw>>('/pi', {
     page: params.page || 1,
     pageSize: params.pageSize || 50,
     search: params.search,
     customerId: params.customerId,
     salesType: params.salesType,
+    status: params.status,
   })
   if (res.code === 0 && res.data) {
     return {
@@ -70,7 +75,23 @@ export async function getPis(params: PiQuery = {}) {
       pagination: res.data.pagination,
     }
   }
+  if (requireSuccess) throw new Error(res.message || 'PI 加载失败')
   return { list: [], pagination: { page: 1, pageSize: 50, total: 0, totalPages: 0 } }
+}
+
+export async function getPis(params: PiQuery = {}) {
+  return getPiPage(params)
+}
+
+export async function getConfirmedOrderPis(customerId: string) {
+  const invoices: ProformaInvoice[] = []
+  for (let page = 1; ; page++) {
+    const result = await getPiPage({ customerId, salesType: 'EXTERNAL', status: 'CONFIRMED', page, pageSize: 100 }, true)
+    invoices.push(...result.list.filter(invoice =>
+      invoice.customerId === customerId && invoice.salesType === 'EXTERNAL' && invoice.status === 'CONFIRMED'
+    ))
+    if (page >= result.pagination.totalPages || !result.list.length) return invoices
+  }
 }
 
 // 获取单个 PI 详情

@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { PrismaClient } from '@prisma/client';
+import { leadCustomers } from '../services/lead-crm.service';
 import { CustomerStatus, FollowMethod, ContactType } from '../constants/enums';
 import { z } from 'zod';
 import { AuthRequest } from '../middleware/auth';
@@ -155,6 +156,7 @@ async function callDeepSeekJson(messages: any[]) {
  */
 export const getCustomers = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
+    if (req.user?.role === 'EXTERNAL_LEAD') return res.json({ code: 0, data: await leadCustomers(req.user, req.query) });
     const {
       page = '1',
       pageSize = '20',
@@ -163,6 +165,8 @@ export const getCustomers = async (req: AuthRequest, res: Response, next: NextFu
       industry = '',
       salesOwnerId = '',
       businessLine = '',
+      country = '',
+      includeCountries = '',
       salesType = '',
       sortBy = 'createdAt',
       sortOrder = 'desc',
@@ -175,11 +179,12 @@ export const getCustomers = async (req: AuthRequest, res: Response, next: NextFu
     // Build where clause
     const where: any = {};
 
-    // Search by company name or contact name
-    if (search) {
+    const keyword = String(search).trim();
+    if (keyword) {
       where.OR = [
-        { companyName: { contains: search } },
-        { contacts: { some: { name: { contains: search } } } },
+        { companyName: { contains: keyword } },
+        { customerCode: { contains: keyword } },
+        { contacts: { some: { name: { contains: keyword } } } },
       ];
     }
 
@@ -191,11 +196,6 @@ export const getCustomers = async (req: AuthRequest, res: Response, next: NextFu
     // Filter by industry
     if (industry) {
       where.industry = industry;
-    }
-
-    // Filter by businessLine (内销 INDUSTRIAL / 外销 RETAIL)
-    if (businessLine) {
-      where.businessLine = businessLine;
     }
 
     // Filter by salesType (内销 INTERNAL / 外销 EXTERNAL)
@@ -211,12 +211,12 @@ export const getCustomers = async (req: AuthRequest, res: Response, next: NextFu
       where.salesOwnerId = req.user.id;
     }
 
-    // Get total count
-    const total = await prisma.customer.count({ where });
+    const filteredWhere = { ...where, ...(businessLine && { businessLine }), ...(country && { country }) };
+    const total = await prisma.customer.count({ where: filteredWhere });
 
     // Get customers
     const customers = await prisma.customer.findMany({
-      where,
+      where: filteredWhere,
       include: {
         salesOwner: {
           select: { id: true, name: true },
@@ -228,29 +228,21 @@ export const getCustomers = async (req: AuthRequest, res: Response, next: NextFu
           select: { opportunities: true, followUps: true },
         },
       },
-      orderBy: { [sortBy]: sortOrder },
+      orderBy: sortBy === 'id' ? { id: sortOrder } : [{ [sortBy]: sortOrder }, { id: 'asc' }],
       skip,
       take: pageSizeNum,
     });
 
-    // 补充 country 字段（未纳入 Prisma 生成客户端，用原生 SQL 附加）
-    if (customers.length > 0) {
-      const ids = customers.map((c: any) => c.id);
-      const countryRows = await prisma.$queryRawUnsafe<Array<{ id: string; country: string | null }>>(
-        `SELECT id, country FROM customers WHERE id IN (${ids.map(() => '?').join(',')})`,
-        ...ids
-      );
-      const countryMap = new Map(countryRows.map((r) => [r.id, r.country]));
-      customers.forEach((c: any) => {
-        c.country = countryMap.get(c.id) ?? null;
-      });
-    }
+    const countryGroups = includeCountries === 'true'
+      ? await prisma.customer.groupBy({ by: ['country'], where })
+      : undefined;
 
     res.json({
       code: 0,
       message: '获取成功',
       data: {
         list: customers,
+        ...(countryGroups && { countries: countryGroups.map(row => row.country).filter(Boolean).sort((a, b) => a.localeCompare(b, 'zh')) }),
         pagination: {
           page: pageNum,
           pageSize: pageSizeNum,
@@ -454,6 +446,7 @@ export const lookupCustomerByDeepSeek = async (req: AuthRequest, res: Response, 
  */
 export const getCustomerById = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
+    if (req.user?.role === 'EXTERNAL_LEAD') return res.json({ code: 0, data: (await leadCustomers(req.user, {}, req.params.id)).list[0] });
     const { id } = req.params;
 
     const customer = await prisma.customer.findUnique({

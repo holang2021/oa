@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { PrismaClient } from '@prisma/client';
-import { OpportunityStage } from '../constants/enums';
+import { isLeadRole, resolveRole, ROLES } from '../constants/roles';
+import { confirmationWindow, confirmedSalesRanking } from '../services/confirmed-sales.service';
 import { AuthRequest } from '../middleware/auth';
 
 const prisma = new PrismaClient();
@@ -93,54 +94,18 @@ export const getStats = async (req: AuthRequest, res: Response, next: NextFuncti
  */
 export const getSalesRanking = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const { period = 'month' } = req.query as any;
-
-    // Calculate date range
-    const now = new Date();
-    let startDate: Date;
-
-    if (period === 'week') {
-      startDate = new Date(now);
-      startDate.setDate(now.getDate() - 7);
-    } else if (period === 'quarter') {
-      startDate = new Date(now);
-      startDate.setMonth(now.getMonth() - 3);
-    } else {
-      // month
-      startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-    }
-
-    // Get sales ranking by won opportunities
-    const ranking = await prisma.opportunity.groupBy({
-      by: ['salesOwnerId'],
-      where: {
-        stage: OpportunityStage.WON,
-        updatedAt: { gte: startDate },
-      },
-      _sum: { expectedAmount: true },
-      _count: { id: true },
-    });
-
-    // Get user names
-    const userIds = ranking.map((item) => item.salesOwnerId);
-    const users = await prisma.user.findMany({
-      where: { id: { in: userIds } },
-      select: { id: true, name: true },
-    });
-
-    const result = ranking
-      .map((item) => ({
-        userId: item.salesOwnerId,
-        userName: users.find((u) => u.id === item.salesOwnerId)?.name || '未知',
-        wonCount: item._count.id,
-        totalAmount: item._sum.expectedAmount || 0,
-      }))
-      .sort((a, b) => b.totalAmount - a.totalAmount);
-
+    if (!req.user) return res.status(401).json({ code: 401, message: '未认证', data: null });
+    const requested = req.query.period;
+    const period = requested === 'week' || requested === 'quarter' ? requested : 'month';
+    const { start, end } = confirmationWindow(period, new Date());
+    const role = resolveRole(req.user.role);
+    const teamScope = isLeadRole(role) || role === ROLES.ADMIN || role === ROLES.FINANCE || role === ROLES.READONLY_AUDIT;
+    const owner = teamScope ? undefined : req.user.id;
+    const ranking = await confirmedSalesRanking(start, end, req.user.salesType, owner);
     res.json({
       code: 0,
       message: '获取成功',
-      data: result,
+      data: { basis: 'CONFIRMED_ORDER_NET', coverage: 'RECORDED_CONFIRMATIONS_ONLY', period, start, end, ...ranking },
     });
   } catch (error) {
     next(error);

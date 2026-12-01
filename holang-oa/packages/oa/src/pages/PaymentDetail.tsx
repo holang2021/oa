@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowLeft, DollarSign, Calendar, User, Building2, FileText, CreditCard, CheckCircle2, Loader2, Pencil } from 'lucide-react'
 import { getPaymentById, type Payment } from '../services/paymentService'
+import { formatPiAmount } from '../services/piMoney'
 
 const paymentTypeLabels: Record<string, string> = {
   advance: '预付款', shipment: '发货款', arrival: '到货款', commissioning: '调试款', retention: '质保金', final: '尾款', other: '其他',
@@ -53,7 +54,7 @@ export default function PaymentDetail() {
     )
   }
 
-  const fmtMoney = (v: number) => '¥' + v.toLocaleString()
+  const fmtMoney = (v: number) => basePath === '/export' ? formatPiAmount(v, payment.piCurrency) : '¥' + v.toLocaleString()
 
   return (
     <div className="space-y-5">
@@ -96,7 +97,7 @@ export default function PaymentDetail() {
             <div className="text-2xl font-bold" style={{ color: payment.status === 'RECEIVED' ? 'var(--color-success)' : 'var(--color-warning)' }}>
               {fmtMoney(payment.amount)}
             </div>
-            <div className="text-xs text-gray-400 mt-1">回款金额</div>
+            <div className="text-xs text-gray-400 mt-1">{basePath === '/export' ? '回款金额（关联 PI 原币，非银行结算凭证）' : '回款金额'}</div>
           </div>
         </div>
       </div>

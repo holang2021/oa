@@ -12,6 +12,7 @@ import type { ServiceContext } from './types';
 
 export interface QuoteItemInput {
   productId?: string;
+  unitPrice?: number;
   quantity?: number;
   discount?: number;
 }
@@ -40,6 +41,10 @@ export function calcQuoteTotals(
   return { totalAmount: finalAmount, amountWithoutTax, taxRate: rate };
 }
 
+function quoteLineSubtotal(unitPrice: number, quantity: number, discount: number) {
+  return Math.round(unitPrice * quantity * (1 - discount / 100) * 100) / 100;
+}
+
 /** 新建报价（D3 核心） */
 export async function createQuote(input: CreateQuoteInput, ctx: ServiceContext) {
   const custRepo = await import('../repositories/customer.repository');
@@ -66,11 +71,17 @@ export async function createQuote(input: CreateQuoteInput, ctx: ServiceContext) 
   // 取产品单价并计算行小计
   const lineItems = [];
   for (const it of input.items) {
+    if (!Number.isSafeInteger(it.quantity) || it.quantity < 1) {
+      throw new AppError(`第 ${lineItems.length + 1} 行数量须填写正整数（至少 1）。`, 400);
+    }
     const product = await productRepo.findProductById(it.productId);
     if (!product) throw new AppError(`产品不存在: ${it.productId}`, 404);
     const unitPrice = product.unitPrice;
+    if (it.unitPrice !== undefined && it.unitPrice !== unitPrice) {
+      throw new AppError(`第 ${lineItems.length + 1} 行填写的单价 ${it.unitPrice} 与当前目录价 ${unitPrice} 不一致，报价未保存。请核对单价并重新预览后再保存。`, 409);
+    }
     const itemDiscount = it.discount ?? 0;
-    const subtotal = Math.round(unitPrice * it.quantity * (1 - itemDiscount / 100) * 100) / 100;
+    const subtotal = quoteLineSubtotal(unitPrice, it.quantity, itemDiscount);
     lineItems.push({ unitPrice, quantity: it.quantity, discount: itemDiscount, subtotal });
   }
 
@@ -182,7 +193,11 @@ export async function acceptQuote(id: string, ctx: ServiceContext) {
 /** 更新可编辑字段（折扣/有效期/备注） */
 export async function updateQuote(
   id: string,
-  data: { discount?: number; validUntil?: string | null; notes?: string | null },
+  data: {
+    discount?: number; validUntil?: string | null; notes?: string | null;
+    customerId?: string; taxRate?: number; expectedUpdatedAt?: string;
+    items?: { id?: string; productId?: string; quantity?: number; unitPrice?: number; discount?: number }[];
+  },
   ctx: ServiceContext
 ) {
   const existing = await quoteRepo.findQuoteById(id);
@@ -190,11 +205,49 @@ export async function updateQuote(
   if (ctx.scope !== 'ALL' && (existing.salesType ?? '').toUpperCase() !== ctx.scope) {
     throw new AppError('无权修改该报价单', 403);
   }
-  const updated = await quoteRepo.updateQuoteFields(id, {
-    discount: data.discount,
-    validUntil: data.validUntil ? new Date(data.validUntil) : null,
-    notes: data.notes ?? null,
+  if (data.expectedUpdatedAt && new Date(data.expectedUpdatedAt).getTime() !== existing.updatedAt.getTime()) {
+    throw new AppError('草稿已有更新，请重新打开后再保存', 409);
+  }
+  const headerChanged = data.discount !== undefined && data.discount !== existing.discount;
+  if ((data.items || headerChanged) && existing.status !== 'DRAFT') {
+    throw new AppError('只有草稿可以修改报价金额', 409);
+  }
+  if ((data.customerId !== undefined && data.customerId !== existing.customerId) ||
+      (data.taxRate !== undefined && data.taxRate !== existing.taxRate)) {
+    throw new AppError('此次编辑不能更换客户或税率', 409);
+  }
+  const submitted = new Map(data.items?.map(item => [item.id, item] as const));
+  if (data.items && (submitted.size !== existing.items.length || submitted.size !== data.items.length)) {
+    throw new AppError('请保留原报价明细，不支持增删或替换行', 409);
+  }
+  const changes: { id: string; discount: number; subtotal: number }[] = [];
+  const lines = existing.items.map(line => {
+    if (!data.items) return line;
+    const item = submitted.get(line.id);
+    if (!item || item.productId !== line.productId || item.quantity !== line.quantity || item.unitPrice !== line.unitPrice) {
+      throw new AppError('请保留原明细的产品、数量和单价，仅调整折扣', 409);
+    }
+    if (item.discount === line.discount) return line;
+    if (!Number.isFinite(item.discount) || item.discount < 0 || item.discount > 100) {
+      throw new AppError('明细优惠必须在 0 到 100 之间', 400);
+    }
+    const subtotal = quoteLineSubtotal(line.unitPrice, line.quantity, item.discount);
+    changes.push({ id: line.id, discount: item.discount, subtotal });
+    return { ...line, discount: item.discount, subtotal };
   });
+  const needsTotals = changes.length > 0 || headerChanged;
+  const external = existing.salesType === 'EXTERNAL';
+  if (needsTotals && !external && existing.taxRate == null) {
+    throw new AppError('草稿缺少税率，无法核对未税金额', 409);
+  }
+  const totals = needsTotals ? calcQuoteTotals(lines, data.discount ?? existing.discount, external, existing.taxRate) : undefined;
+  const updated = await quoteRepo.updateQuoteFields(id, { updatedAt: existing.updatedAt, status: existing.status }, {
+    ...totals,
+    discount: data.discount,
+    validUntil: data.validUntil ? new Date(data.validUntil) : data.validUntil === null ? null : undefined,
+    notes: data.notes,
+  }, changes);
+  if (!updated) throw new AppError('草稿已有更新，请重新打开后再保存', 409);
   await createAuditLog({
     userId: ctx.userId,
     action: 'WRITE',

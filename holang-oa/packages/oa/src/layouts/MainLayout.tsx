@@ -175,6 +175,7 @@ export default function MainLayout({ children, onLogout }: { children: ReactNode
   const currentRole = useMemo(() => getCurrentRole(), [])
   // currentUser 用 state：登录/刷新后 oa_user 会更新，需响应变化
   const [currentUser, setCurrentUser] = useState<UserInfo | null>(() => getCurrentUser())
+  const displayName = currentUser?.name?.trim() || (lang === 'zh' ? '当前用户' : 'Current user')
   // 以 JWT/后端真实角色为准（前端 mock employee 表可能未同步）
   const isAdmin = currentUser?.role === 'ADMIN'
   const [confirmAdminOpen, setConfirmAdminOpen] = useState(false)
@@ -335,16 +336,16 @@ export default function MainLayout({ children, onLogout }: { children: ReactNode
               <Languages size={14} className="text-gray-400" />
               <span className="text-gray-500">{lang === 'zh' ? 'EN' : '中'}</span>
             </button>
-            <button onClick={() => setUserMenuOpen(!userMenuOpen)} className="flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-gray-100 transition-colors">
-              <div className="w-7 h-7 bg-brand-100 rounded-full flex items-center justify-center"><span className="text-brand-700 text-xs font-semibold">{lang === 'zh' ? '刘' : 'L'}</span></div>
-              <span className="text-sm text-gray-700 hidden sm:inline">{lang === 'zh' ? '刘世光' : 'Admin'}</span>
+            <button onClick={() => setUserMenuOpen(!userMenuOpen)} aria-label={displayName} aria-expanded={userMenuOpen} className="flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-gray-100 transition-colors">
+              <div className="w-7 h-7 bg-brand-100 rounded-full flex items-center justify-center"><span className="text-brand-700 text-xs font-semibold">{Array.from(displayName)[0].toUpperCase()}</span></div>
+              <span className="text-sm text-gray-700 hidden sm:inline">{displayName}</span>
               <ChevronDown size={14} className="text-gray-400" />
             </button>
             {userMenuOpen && (
               <>
                 <div className="fixed inset-0 z-10" onClick={() => setUserMenuOpen(false)} />
                 <div className="absolute right-0 top-full mt-1 w-56 bg-white rounded-lg shadow-lg border border-gray-200 py-1 z-20">
-                  <div className="px-3 py-2 text-xs text-gray-400 border-b">{currentUser?.name || t('header.admin')} · {currentUser?.role || currentRole?.name || '未知角色'}</div>
+                  <div className="px-3 py-2 text-xs text-gray-400 border-b">{displayName} · {currentUser?.role || currentRole?.name || '未知角色'}</div>
                   {/* 身份切换：仅管理员可见，独立分区 + 二次确认防误触 */}
                   {isAdmin && (
                     <div className="px-3 py-2.5 border-b border-gray-100">

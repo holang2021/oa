@@ -1,6 +1,7 @@
 import api, { type ApiResponse, type PaginatedData } from './api'
 
 export interface Payment {
+  piCurrency?: string | null
   id: string
   paymentCode?: string
   customerId: string
@@ -39,7 +40,19 @@ export interface PaymentQuery {
   salesType?: string
 }
 
-export async function getPayments(params: PaymentQuery = {}): Promise<{ list: Payment[]; pagination: PaginatedData<Payment>['pagination'] }> {
+export function paymentStatus(status?: string) {
+  return status?.trim().toUpperCase() || ''
+}
+
+export function paymentStatusLabel(status?: string) {
+  switch (paymentStatus(status)) {
+    case 'RECEIVED': return '已到账'
+    case 'PENDING': return '待回款'
+    default: return status || '状态待核'
+  }
+}
+
+export async function getPayments(params: PaymentQuery = {}, requireSuccess = false): Promise<{ list: Payment[]; pagination: PaginatedData<Payment>['pagination'] }> {
   const res = await api.get<PaginatedData<Payment>>('/payments', {
     page: params.page || 1,
     pageSize: params.pageSize || 20,
@@ -52,6 +65,7 @@ export async function getPayments(params: PaymentQuery = {}): Promise<{ list: Pa
   if (res.code === 0 && res.data) {
     return { list: res.data.list, pagination: res.data.pagination }
   }
+  if (requireSuccess) throw new Error(res.message || '回款读取失败')
   return { list: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } }
 }
 

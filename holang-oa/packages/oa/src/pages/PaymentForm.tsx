@@ -4,6 +4,7 @@ import { ArrowLeft, Save, AlertTriangle } from 'lucide-react'
 import { createPayment, updatePayment, getPaymentById } from '../services/paymentService'
 import { getCustomerById, getCustomers } from '../services/customerService'
 import { getOrderById, getOrders, type Order } from '../services/orderService'
+import { formatPiAmount } from '../services/piMoney'
 
 interface PaymentDraft {
   id: string
@@ -47,6 +48,8 @@ const emptyForm = (): PaymentDraft => ({
 const typeOptions = ['advance', 'shipment', 'arrival', 'commissioning', 'retention', 'final', 'other']
 const typeLabels: Record<string, string> = { advance: '预付款', shipment: '发货款', arrival: '到货款', commissioning: '调试款', retention: '质保金', final: '尾款', other: '其他', deposit: '定金', progress: '进度款' }
 const paymentMethodOptions = ['银行转账', '承兑', '现金']
+const paymentEligibleStatuses = new Set(['CONFIRMED', 'IN_PRODUCTION', 'SHIPPED', 'DELIVERED'])
+const canRegisterPayment = (order: Order) => paymentEligibleStatuses.has(order.status.toUpperCase())
 
 export default function PaymentForm() {
   const { id } = useParams<{ id: string }>()
@@ -63,6 +66,7 @@ export default function PaymentForm() {
 
   const [form, setForm] = useState<PaymentDraft>(emptyForm)
   const [saving, setSaving] = useState(false)
+  const [createResultUncertain, setCreateResultUncertain] = useState(false)
   const [loadingOptions, setLoadingOptions] = useState(true)
   const [customerList, setCustomerList] = useState<{ id: string; name: string }[]>([])
   const [orderList, setOrderList] = useState<Order[]>([])
@@ -155,11 +159,15 @@ export default function PaymentForm() {
 
   const handleSave = async () => {
     if (!form.orderId) { alert('请选择订单'); return }
+    if (selectedOrderIneligible) { alert('该订单当前状态不能登记回款'); return }
+    if (!isEdit && isExportRoute && !selectedOrder?.piCurrency) { alert('无法核实订单 PI 原币，暂不能登记回款'); return }
     if (!form.amount || form.amount <= 0) { alert('请输入回款金额'); return }
+    setCreateResultUncertain(false)
     setSaving(true)
     try {
       const payload: any = {
         customerId: form.customerId,
+        ...(isExportRoute && selectedOrder?.piCurrency ? { currency: selectedOrder.piCurrency } : {}),
         orderId: form.orderId,
         paymentCode: form.code,
         amount: form.amount,
@@ -176,15 +184,24 @@ export default function PaymentForm() {
         customerAccount: form.customerAccount,
         remark: form.remark,
       }
-      const res = isEdit && id
-        ? await updatePayment(id, payload)
-        : await createPayment(payload)
-      if (res.code !== 0) {
-        throw new Error(res.message || '保存失败')
+      if (isEdit && id) {
+        const res = await updatePayment(id, payload)
+        if (res.code !== 0) throw new Error(res.message || '保存失败')
+      } else {
+        const res = await createPayment(payload)
+        if (res && res.code >= 400 && res.code < 500 && res.code !== 408) {
+          alert('保存失败: ' + (res.message || '服务器未接受这笔回款'))
+          return
+        }
+        if (res?.code !== 0 || typeof res.data?.id !== 'string' || !res.data.id.trim()) {
+          setCreateResultUncertain(true)
+          return
+        }
       }
       navigate(safeReturnTo)
     } catch (err: any) {
-      alert('保存失败: ' + (err?.message || '未知错误'))
+      if (isEdit) alert('保存失败: ' + (err?.message || '未知错误'))
+      else setCreateResultUncertain(true)
     } finally {
       setSaving(false)
     }
@@ -192,15 +209,14 @@ export default function PaymentForm() {
 
   const getCustomerName = (cid: string) => customerList.find(c => c.id === cid)?.name || ''
 
-  // 回款只能关联已确认订单，与后端状态机保持一致。
-  const availableOrders = form.customerId
-    ? orderList.filter(o => o.customerId === form.customerId && o.status.toUpperCase() === 'CONFIRMED')
-    : orderList.filter(o => o.status.toUpperCase() === 'CONFIRMED')
+  const availableOrders = orderList.filter(order =>
+    (!form.customerId || order.customerId === form.customerId) && canRegisterPayment(order)
+  )
   const selectedOrder = form.orderId ? orderList.find(o => o.id === form.orderId) : undefined
   const visibleOrders = selectedOrder && !availableOrders.some(o => o.id === selectedOrder.id)
     ? [selectedOrder, ...availableOrders]
     : availableOrders
-  const selectedOrderNotConfirmed = !!selectedOrder && selectedOrder.status.toUpperCase() !== 'CONFIRMED'
+  const selectedOrderIneligible = !isEdit && !!selectedOrder && !canRegisterPayment(selectedOrder)
 
   const orderCreateParams = new URLSearchParams({
     customerId: form.customerId,
@@ -233,19 +249,19 @@ export default function PaymentForm() {
               <option value="">请选择订单</option>
               {visibleOrders.map(o => (
                 <option key={o.id} value={o.id}>
-                  {o.code} - ¥{o.amount.toLocaleString()} ({getCustomerName(o.customerId)})
+                  {o.code} - {isExportRoute ? formatPiAmount(o.amount, o.piCurrency) : `¥${o.amount.toLocaleString()}`} ({getCustomerName(o.customerId)})
                 </option>
               ))}
             </select>
             {form.customerId && !loadingOptions && visibleOrders.length === 0 && (
               <div className="mt-2 flex items-start justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
-                <span className="inline-flex items-start gap-1.5"><AlertTriangle size={14} className="mt-0.5 shrink-0" />该客户暂无已确认订单，确认订单后才能登记回款。</span>
+                <span className="inline-flex items-start gap-1.5"><AlertTriangle size={14} className="mt-0.5 shrink-0" />该客户暂无可登记回款的订单。可选择已确认、生产中、已发货或已交付的订单。</span>
                 <button type="button" onClick={() => navigate(`${basePath}/orders/new?${orderCreateParams.toString()}`)} className="shrink-0 font-medium text-brand-600 hover:text-brand-700">新建订单</button>
               </div>
             )}
-            {selectedOrderNotConfirmed && (
+            {selectedOrderIneligible && (
               <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
-                该订单尚未确认，后端会拒绝登记回款；请先确认订单后再保存。
+                该订单当前状态不能登记回款，请选择可回款的订单。
               </div>
             )}
           </div>
@@ -272,7 +288,7 @@ export default function PaymentForm() {
         <h3 className="text-sm font-semibold text-gray-700">回款信息</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">回款金额 *</label>
+            <label className="block text-xs font-medium text-gray-500 mb-1">回款金额{isExportRoute ? `（PI 原币：${selectedOrder?.piCurrency || '待核'}，不折算）` : ''} *</label>
             <input
               type="number"
               value={form.amount || ''}
@@ -280,6 +296,7 @@ export default function PaymentForm() {
               className="input text-sm"
               placeholder="请输入回款金额"
             />
+            {isExportRoute && <p className="mt-1 text-xs text-gray-500">仅登记与订单 PI 同币种的金额；实际到账币种不同，请勿在此登记。</p>}
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">回款状态 *</label>
@@ -410,6 +427,11 @@ export default function PaymentForm() {
         </div>
       </div>
 
+      {!isEdit && createResultUncertain && (
+        <p role="alert" className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          无法确认本次回款是否已登记。请先在新标签页<a href={`${basePath}/collections`} target="_blank" rel="noopener noreferrer" className="font-medium underline">核对回款列表</a>，避免重复登记。
+        </p>
+      )}
       <div className="flex items-center justify-end gap-3">
         <button onClick={goBack} className="btn-secondary text-sm">取消</button>
         <button

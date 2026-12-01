@@ -43,6 +43,7 @@ export default function OppPool() {
   const nav = useNavigate()
   const location = useLocation()
   const isExportRoute = location.pathname.startsWith('/export')
+  const handoffOnly = isExportRoute && user?.role === 'EXTERNAL_SALES'
   const basePath = isExportRoute ? '/export' : '/domestic'
   const salesType = isExportRoute ? 'EXTERNAL' : 'INTERNAL'
   const [tab, setTab] = useState<'mine' | 'pool'>('mine')
@@ -71,7 +72,7 @@ export default function OppPool() {
     setLoading(true)
     setError('')
     try {
-      const result = await getOpportunities({ pageSize: 100, salesType, search })
+      const result = await getOpportunities({ view: 'mine', pageSize: 100, salesType, search })
       setOpps(result.list)
     } catch {
       setError('加载商机失败')
@@ -161,7 +162,7 @@ export default function OppPool() {
     ? '公海有商机时可认领到我的商机继续推进。'
     : hasActiveFilter
       ? '可换商机名称、编号、客户名，或清空阶段筛选后再看。'
-      : '从客户详情或本页新建商机，记录需求、预测金额和下一次跟进。'
+      : handoffOnly ? '本页仅显示归属本人的外销商机；没有可交接的商机时，请联系经办人核对归属。' : '从客户详情或本页新建商机，记录需求、预测金额和下一次跟进。'
 
   const clearFilters = () => {
     setSearch('')
@@ -173,7 +174,7 @@ export default function OppPool() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold text-gray-900">{tab === 'pool' ? t('pool.public') : t('pool.mine')}</h1>
-        {tab === 'mine' && (
+        {tab === 'mine' && !handoffOnly && (
           <button onClick={() => nav(`${basePath}/opportunities/new`)} className="btn-primary flex items-center gap-2">
             <Plus size={16} /> 新建商机
           </button>
@@ -188,12 +189,12 @@ export default function OppPool() {
         >
           {t('pool.mine')}
         </button>
-        <button
+        {!handoffOnly && <button
           onClick={() => setTab('pool')}
           className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${tab === 'pool' ? 'border-brand-600 text-brand-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
         >
           {t('pool.public')}
-        </button>
+        </button>}
       </div>
 
       {/* Stats */}
@@ -305,7 +306,7 @@ export default function OppPool() {
                           {tab === 'mine' ? (
                             <>
                               <button onClick={() => nav(buildOrderLink(o))} className="text-green-600 hover:text-green-800" title="转订单"><ShoppingBag size={14} /></button>
-                              <button onClick={() => nav(`${basePath}/opportunities/${o.id}/edit`)} className="text-brand-600 hover:text-brand-800" title="编辑商机"><Edit2 size={14} /></button>
+                              {!handoffOnly && <><button onClick={() => nav(`${basePath}/opportunities/${o.id}/edit`)} className="text-brand-600 hover:text-brand-800" title="编辑商机"><Edit2 size={14} /></button>
                               <button className="text-red-600 hover:text-red-800"><Trash2 size={14} /></button>
                               {canReturn && (
                                 <button
@@ -316,7 +317,7 @@ export default function OppPool() {
                                 >
                                   <Undo2 size={14} />
                                 </button>
-                              )}
+                              )}</>}
                             </>
                           ) : (
                             <button
@@ -366,7 +367,7 @@ export default function OppPool() {
             <div className="space-y-3">
               <div className="font-medium text-gray-500">{emptyTitle}</div>
               <div className="text-xs text-gray-400">{emptyDesc}</div>
-              {tab === 'mine' && (
+              {tab === 'mine' && !handoffOnly && (
                 hasActiveFilter ? (
                   <button type="button" onClick={clearFilters} className="btn-secondary text-xs">清空筛选</button>
                 ) : (

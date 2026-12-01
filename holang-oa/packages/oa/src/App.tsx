@@ -1,7 +1,6 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
-import { useState, useEffect, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useAuth } from './contexts/AuthContext'
-import { isAuthenticated } from './services/api'
 import MainLayout from './layouts/MainLayout'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
@@ -15,6 +14,8 @@ import LeadDetail from './pages/LeadDetail'
 import OppPool from './pages/OppPool'
 import Orders from './pages/Orders'
 import OrderForm from './pages/OrderForm'
+import ExportSalesDraft from './pages/export/ExportSalesDraft'
+import LeadTeamRecords from './pages/export/LeadTeamRecords'
 import OrderDetail from './pages/OrderDetail'
 import Payments from './pages/Payments'
 import PaymentForm from './pages/PaymentForm'
@@ -80,20 +81,12 @@ const G = GenericListPage
 const Guard = ({ children }: { children: ReactNode }) => <RouteGuard>{children}</RouteGuard>
 
 function App() {
-  const { isLoggedIn, logout } = useAuth()
-  const [loggedIn, setLoggedIn] = useState(false)
-
-  useEffect(() => {
-    setLoggedIn(isLoggedIn)
-  }, [isLoggedIn])
-
-  const handleLogin = () => setLoggedIn(true)
-  const handleLogout = () => { logout(); setLoggedIn(false) }
-
-  if (!loggedIn) return <Login onLogin={handleLogin} />
+  const { user, isLoggedIn, loading, refresh, logout } = useAuth()
+  if (loading) return null
+  if (!isLoggedIn) return <Login onLogin={refresh} />
 
   return (
-    <MainLayout onLogout={handleLogout}>
+    <MainLayout onLogout={logout}>
       <Routes>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
 
@@ -142,22 +135,22 @@ function App() {
         <Route path="/domestic/collections/:id" element={<Guard><PaymentDetail /></Guard>} />
 
         {/* CRM · 外销 */}
-        <Route path="/export/customers" element={<Guard><Customers /></Guard>} />
+        <Route path="/export/customers" element={<Guard>{user?.role === 'EXTERNAL_LEAD' ? <LeadTeamRecords kind="customers" /> : <Customers />}</Guard>} />
         <Route path="/export/customers/new" element={<Guard><CustomerForm /></Guard>} />
         <Route path="/export/customers/:id/edit" element={<Guard><CustomerForm /></Guard>} />
-        <Route path="/export/customers/:id" element={<Guard><CustomerDetail /></Guard>} />
+        <Route path="/export/customers/:id" element={<Guard>{user?.role === 'EXTERNAL_LEAD' ? <LeadTeamRecords kind="customers" /> : <CustomerDetail />}</Guard>} />
         <Route path="/export/contacts/:contactId" element={<Guard><ContactDetail /></Guard>} />
         <Route path="/export/leads" element={<Guard><LeadPool /></Guard>} />
-        <Route path="/export/opportunities" element={<Guard><OppPool /></Guard>} />
+        <Route path="/export/opportunities" element={<Guard><OppPool key="export-opportunities" /></Guard>} />
         <Route path="/export/opportunities/new" element={<Guard><OpportunityForm /></Guard>} />
         <Route path="/export/opportunities/:id/edit" element={<Guard><OpportunityForm /></Guard>} />
         <Route path="/export/quotations" element={<Guard><Quotations /></Guard>} />
         <Route path="/export/quotations/new" element={<Guard><QuotationForm /></Guard>} />
         <Route path="/export/quotations/:id/edit" element={<Guard><QuotationForm /></Guard>} />
-        <Route path="/export/orders" element={<Guard><Orders /></Guard>} />
-        <Route path="/export/orders/new" element={<Guard><OrderForm /></Guard>} />
+        <Route path="/export/orders" element={<Guard>{user?.role === 'EXTERNAL_LEAD' ? <LeadTeamRecords kind="orders" /> : <Orders />}</Guard>} />
+        <Route path="/export/orders/new" element={<Guard>{user?.role === 'EXTERNAL_SALES' ? <ExportSalesDraft /> : <OrderForm />}</Guard>} />
         <Route path="/export/orders/:id/edit" element={<Guard><OrderForm /></Guard>} />
-        <Route path="/export/orders/:id" element={<Guard><OrderDetail /></Guard>} />
+        <Route path="/export/orders/:id" element={<Guard>{user?.role === 'EXTERNAL_LEAD' ? <LeadTeamRecords kind="orders" /> : <OrderDetail />}</Guard>} />
         <Route path="/export/collections" element={<Guard><Payments /></Guard>} />
         <Route path="/export/collections/new" element={<Guard><PaymentForm /></Guard>} />
         <Route path="/export/collections/:id/edit" element={<Guard><PaymentForm /></Guard>} />

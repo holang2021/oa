@@ -131,19 +131,23 @@ export async function removeQuote(id: string) {
 /** 更新报价单可编辑字段（折扣/有效期/备注） */
 export async function updateQuoteFields(
   id: string,
-  data: { discount?: number; validUntil?: Date | null; notes?: string | null }
+  expected: { updatedAt: Date; status: string },
+  data: { discount?: number; validUntil?: Date | null; notes?: string | null; totalAmount?: number; amountWithoutTax?: number; taxRate?: number },
+  changes: { id: string; discount: number; subtotal: number }[]
 ) {
   return prisma.quote.update({
-    where: { id },
+    where: { id, ...expected },
     data: {
-      ...(data.discount !== undefined && { discount: data.discount }),
-      ...(data.validUntil !== undefined && { validUntil: data.validUntil }),
-      ...(data.notes !== undefined && { notes: data.notes }),
+      ...data,
+      ...(changes.length > 0 && { items: { update: changes.map(({ id, ...values }) => ({ where: { id }, data: values })) } }),
     },
     include: {
       customer: { select: { id: true, companyName: true } },
       items: { include: { product: true } },
     },
+  }).catch(error => {
+    if (error.code === 'P2025') return null;
+    throw error;
   });
 }
 

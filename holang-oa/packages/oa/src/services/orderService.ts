@@ -5,9 +5,13 @@ import api, { PaginatedData } from './api'
 
 // 后端 Prisma 返回的原始订单数据
 export interface OrderRaw {
+  confirmation?: { at: string; netAmount: number | null; currency: string | null; ownerKnown: boolean } | null
+  salesNetAmount?: number | null
+  piCurrency?: string | null
   id: string
   orderCode: string | null
   customerId: string
+  opportunityId?: string
   orderDate: string | null
   status: string
   businessLine: string
@@ -52,6 +56,7 @@ export interface OrderRaw {
   customer?: { id: string; companyName: string; country?: string | null } | null
   salesOwner?: { id: string; name: string } | null
   items?: Array<{
+    currency?: string | null
     id: string
     productId: string | null
     productName: string
@@ -67,6 +72,7 @@ export interface OrderRaw {
 }
 
 export interface OrderItem {
+  currency?: string | null
   id: string
   productId: string
   productName: string
@@ -80,12 +86,15 @@ export interface OrderItem {
 }
 
 export interface Order {
+  confirmation?: OrderRaw['confirmation']
+  salesNetAmount?: number | null
+  piCurrency?: string | null
   id: string
   customerId: string
   quotationId: string
   code: string
   amount: number
-  amountWithoutTax: number
+  amountWithoutTax: number | null
   status: string
   salesPerson: string
   createdAt: string
@@ -108,7 +117,7 @@ export interface Order {
   specialReq: string
   collectedAmount: number
   invoicedAmount: number
-  taxRate: number
+  taxRate: number | null
   discount: number
   items: OrderItem[]
   customerName?: string
@@ -126,7 +135,9 @@ export function mapOrder(raw: OrderRaw): Order {
     quotationId: raw.quotationId || '',
     code: raw.orderCode || '',
     amount: raw.amount || 0,
-    amountWithoutTax: raw.amountWithoutTax || 0,
+    amountWithoutTax: raw.amountWithoutTax ?? null,
+    salesNetAmount: raw.salesNetAmount ?? null,
+    confirmation: raw.confirmation,
     status: raw.status || '',
     salesPerson: raw.salesPerson || raw.salesOwner?.name || '',
     createdAt: raw.createdAt || '',
@@ -149,7 +160,7 @@ export function mapOrder(raw: OrderRaw): Order {
     specialReq: raw.specialReq || '',
     collectedAmount: raw.collectedAmount || 0,
     invoicedAmount: raw.invoicedAmount || 0,
-    taxRate: raw.taxRate || 0,
+    taxRate: raw.taxRate,
     discount: raw.discount || 0,
     items: (raw.items || []).map(item => ({
       id: item.id,
@@ -162,12 +173,14 @@ export function mapOrder(raw: OrderRaw): Order {
       unitPrice: item.unitPrice || 0,
       taxRate: item.taxRate || 0,
       subtotal: item.subtotal || 0,
+      currency: item.currency || null,
     })),
     customerName: raw.customer?.companyName || '',
     country: raw.customer?.country || '',
     orderDate: raw.orderDate || '',
     contractId: raw.contractId ?? null,
     piId: raw.piId ?? null,
+    piCurrency: raw.piCurrency ?? null,
   }
 }
 
@@ -185,7 +198,7 @@ export interface OrderQuery {
 }
 
 // 获取订单列表
-export async function getOrders(params: OrderQuery = {}) {
+export async function getOrders(params: OrderQuery = {}, requireSuccess = false) {
   const res = await api.get<PaginatedData<OrderRaw>>('/orders', {
     page: params.page || 1,
     pageSize: params.pageSize || 50,
@@ -203,6 +216,7 @@ export async function getOrders(params: OrderQuery = {}) {
       pagination: res.data.pagination,
     }
   }
+  if (requireSuccess) throw new Error(res.message || '订单读取失败')
   return { list: [], pagination: { page: 1, pageSize: 50, total: 0, totalPages: 0 } }
 }
 
@@ -215,7 +229,24 @@ export async function getOrderById(id: string) {
   return null
 }
 
-// 创建订单
+export interface ExportHandoffSource {
+  id: string
+  name: string
+  customer: { id: string; companyName: string }
+  invoices: { id: string; piNo: string | null; currency: string | null }[]
+}
+
+export async function getExportHandoffSource(id: string) {
+  const res = await api.get<ExportHandoffSource>(`/orders/export-handoff/${encodeURIComponent(id)}`)
+  if (res.code !== 0 || res.data?.id !== id) throw new Error('无法核实本人商机')
+  return res.data
+}
+
+export function submitExportSalesDraft(data: { submissionId: string; customerId: string; opportunityId: string; piId: string;
+  amount: number; amountWithoutTax: number; taxRate: 0; orderDate: string; status: 'pending' }) {
+  return api.post<{ id: string; orderCode: string | null; status: 'pending'; replayed?: boolean }>('/orders', data)
+}
+
 export async function createOrder(data: Partial<OrderRaw>) {
   return api.post<OrderRaw>('/orders', data)
 }

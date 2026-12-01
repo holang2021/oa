@@ -41,7 +41,8 @@ export const getOpportunities = async (req: AuthRequest, res: Response, next: Ne
         skip: q.page ? (parseInt(q.page) - 1) * (parseInt(q.pageSize) || 20) : 0,
         take: parseInt(q.pageSize) || 20,
       },
-      ctx
+      ctx,
+      q.view === 'mine' ? 'mine' : 'all'
     );
     res.json(paginated(result.list, parseInt(q.page) || 1, parseInt(q.pageSize) || 20, result.total, '获取成功', req.traceId ?? null));
   } catch (err) {

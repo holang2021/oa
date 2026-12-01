@@ -4,6 +4,7 @@ import bcrypt from 'bcrypt';
 import { AuthRequest } from '../middleware/auth';
 import * as wecomService from '../services/wecom.service';
 import { mapWecomUserToRole } from '../services/rbac-sync.service';
+import { syncDirectoryReporting } from '../services/reporting-line.service';
 
 const prisma = new PrismaClient();
 
@@ -35,7 +36,7 @@ export const getDepartments = async (req: AuthRequest, res: Response, next: Next
  */
 export const syncDepartments = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const { list, departments } = await wecomService.getContacts();
+    const { list, departments, reporting } = await wecomService.getDirectorySnapshot();
 
     // 1) upsert 部门
     for (const d of departments) {
@@ -86,6 +87,7 @@ export const syncDepartments = async (req: AuthRequest, res: Response, next: Nex
     }
 
     // 3) 审计留痕
+    await syncDirectoryReporting(reporting);
     await prisma.auditLog.create({
       data: {
         action: 'SYNC',

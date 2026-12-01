@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { getQuotes, type Quote } from '../services/quoteService'
+import { canDraftDomesticContract, getQuotes, type Quote } from '../services/quoteService'
+import ContractDraftEntry from '../components/ContractDraftEntry'
 
 const statusColors: Record<string, string> = {
   DRAFT: 'bg-gray-100 text-gray-600',
@@ -8,6 +9,7 @@ const statusColors: Record<string, string> = {
   SENT: 'bg-blue-100 text-blue-700',
   sent: 'bg-blue-100 text-blue-700',
   APPROVED: 'bg-green-100 text-green-700',
+  ACCEPTED: 'bg-green-100 text-green-700',
   approved: 'bg-green-100 text-green-700',
   REJECTED: 'bg-red-100 text-red-700',
   rejected: 'bg-red-100 text-red-700',
@@ -19,6 +21,7 @@ const statusLabels: Record<string, string> = {
   DRAFT: '草稿', draft: '草稿',
   SENT: '已发送', sent: '已发送',
   APPROVED: '已通过', approved: '已通过',
+  ACCEPTED: '已接受',
   REJECTED: '已驳回', rejected: '已驳回',
   EXPIRED: '已过期', expired: '已过期',
 }
@@ -94,6 +97,7 @@ export default function Quotations() {
           <option value="DRAFT">草稿</option>
           <option value="SENT">已发送</option>
           <option value="APPROVED">已通过</option>
+          <option value="ACCEPTED">已接受</option>
           <option value="REJECTED">已驳回</option>
           <option value="EXPIRED">已过期</option>
         </select>
@@ -125,7 +129,7 @@ export default function Quotations() {
                   <td className="py-2 font-mono text-xs">{q.code || '-'}</td>
                   <td>{q.customerName || '-'}</td>
                   <td className="font-medium">¥{(q.amount || 0).toLocaleString()}</td>
-                  <td className="text-xs text-gray-500">¥{(q.amountWithoutTax || 0).toLocaleString()}</td>
+                  <td className="text-xs text-gray-500">{q.amountWithoutTax == null ? '待核对' : `¥${q.amountWithoutTax.toLocaleString()}`}</td>
                   <td>
                     <span className={`px-2 py-0.5 rounded-full text-xs ${statusColors[q.status] || 'bg-gray-100'}`}>
                       {statusLabels[q.status] || q.status || '-'}
@@ -136,6 +140,9 @@ export default function Quotations() {
                     <button onClick={() => nav(`${basePath}/quotations/${q.id}/edit`)} className="text-brand-600 hover:underline text-xs">
                       编辑
                     </button>
+                    {!isExportRoute && canDraftDomesticContract(q) && (
+                      <ContractDraftEntry quoteId={q.id} className="text-brand-600 hover:underline text-xs" />
+                    )}
                   </td>
                 </tr>
               ))}

@@ -5,26 +5,30 @@ import { useI18n } from '../i18n/I18nContext'
 import { getCustomerById, updateCustomer, getCustomers, type Customer } from '../services/customerService'
 import { getContacts, createContact, updateContact, leaveContact, migrateContact, type Contact } from '../services/contactService'
 import { getFieldConfig } from '../services/fieldConfigStore'
-import { getOrders, type Order } from '../services/orderService'
-import { getPayments, type Payment } from '../services/paymentService'
+import { getCustomerFinance } from '../services/customerFinance'
+import { paymentStatus, paymentStatusLabel } from '../services/paymentService'
+import { formatPiAmount, formatPiTotals, piTotals } from '../services/piMoney'
+import { orderNetLabel, orderNetTotal } from '../services/orderMoney'
 import { getOpportunities, type Opportunity } from '../services/opportunityService'
 import { getQuotes, type Quote } from '../services/quoteService'
-import { getContracts, type Contract } from '../services/contractService'
+import { getContracts, isEffectiveDomesticContract, type Contract } from '../services/contractService'
 import { getPis, type ProformaInvoice } from '../services/piService'
 import { getFollowUps, createFollowUp, updateFollowUp, deleteFollowUp, type FollowUp } from '../services/followUpService'
 import { getEmailBindings, createEmailBinding, deleteEmailBinding, syncEmailBinding, getCustomerEmails, getEmailReminders, type EmailBinding, type EmailMessage, type EmailReminderResult } from '../services/emailService'
 import { getCurrentUser } from '../services/authService'
 import QuickAddContactSelect from '../components/QuickAddContactSelect'
 import CustomerAiChat from '../components/CustomerAiChat'
+import CustomerContracts from '../components/CustomerContracts'
 import { followStages } from '../data/mockData'
 
-type TabKey = 'overview' | 'contacts' | 'opportunities' | 'quotations' | 'orders' | 'payments' | 'timeline' | 'mailbox' | 'ai'
+type TabKey = 'overview' | 'contacts' | 'opportunities' | 'quotations' | 'contracts' | 'orders' | 'payments' | 'timeline' | 'mailbox' | 'ai'
 
 const tabs: { key: TabKey; label: string }[] = [
   { key: 'overview', label: '概览' },
   { key: 'contacts', label: '联系人' },
   { key: 'opportunities', label: '商机' },
   { key: 'quotations', label: '报价' },
+  { key: 'contracts', label: '合同' },
   { key: 'orders', label: '订单' },
   { key: 'payments', label: '回款' },
   { key: 'timeline', label: '时间轴' },
@@ -130,9 +134,11 @@ export default function CustomerDetail() {
   const { t } = useI18n()
   const currentUser = getCurrentUser()
   const isManager = currentUser?.role === 'MANAGER' || currentUser?.role === 'ADMIN'
-  const [activeTab, setActiveTab] = useState<TabKey>('overview')
+  const [requestedTab, setActiveTab] = useState<TabKey>('overview')
   const [timelineChannelFilter, setTimelineChannelFilter] = useState<string>('全部')
   const [customer, setCustomer] = useState<Customer | null>(null)
+  const domesticContracts = !location.pathname.startsWith('/export') && customer?.salesType === 'INTERNAL'
+  const activeTab = requestedTab === 'contracts' && !domesticContracts ? 'overview' : requestedTab
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [editingCountry, setEditingCountry] = useState(false)
@@ -141,8 +147,8 @@ export default function CustomerDetail() {
 
   // Related data states
   const [custContacts, setCustContacts] = useState<Contact[]>([])
-  const [custOrders, setCustOrders] = useState<Order[]>([])
-  const [custPayments, setCustPayments] = useState<Payment[]>([])
+  const [finance, setFinance] = useState<{ path: string; data: Awaited<ReturnType<typeof getCustomerFinance>> | null } | null>(null)
+  const [financeRetry, setFinanceRetry] = useState(0)
   const [custOpps, setCustOpps] = useState<Opportunity[]>([])
   const [custQuotes, setCustQuotes] = useState<Quote[]>([])
   const [custContracts, setCustContracts] = useState<Contract[]>([])
@@ -473,18 +479,34 @@ export default function CustomerDetail() {
   }
 
   const basePath = location.pathname.startsWith('/export') ? '/export' : '/domestic'
+  const financePath = `${basePath}/customers/${id}`
 
   useEffect(() => {
     if (!id) return
+    let active = true
+    setFinance(null)
+    getCustomerFinance(id, basePath === '/export' ? 'EXTERNAL' : 'INTERNAL').then(data => {
+      if (active) setFinance({ path: financePath, data })
+    }).catch(() => {
+      if (active) setFinance({ path: financePath, data: null })
+    })
+    return () => { active = false }
+  }, [id, basePath, financePath, financeRetry])
+
+  useEffect(() => {
+    if (!id) return
+    let active = true
     setLoading(true)
     setError('')
     getCustomerById(id)
       .then((data) => {
+        if (!active) return
         if (data) setCustomer(data)
         else setError('客户不存在')
       })
-      .catch(() => setError('加载客户数据失败'))
-      .finally(() => setLoading(false))
+      .catch(() => { if (active) setError('加载客户数据失败') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
   }, [id])
 
   // Fetch related data
@@ -492,10 +514,8 @@ export default function CustomerDetail() {
     if (!id) return
     setRelLoading(true)
     try {
-      const [contactsRes, ordersRes, paymentsRes, oppsRes, followUpsRes, quotesRes, contractsRes, pisRes, bindingsRes, emailsRes] = await Promise.all([
+      const [contactsRes, oppsRes, followUpsRes, quotesRes, contractsRes, pisRes, bindingsRes, emailsRes] = await Promise.all([
         getContacts({ customerId: id, pageSize: 100 }),
-        getOrders({ customerId: id, pageSize: 100 }),
-        getPayments({ customerId: id, pageSize: 100 }),
         getOpportunities({ customerId: id, pageSize: 100 }),
         getFollowUps({ customerId: id, pageSize: 100 }),
         getQuotes({ customerId: id, pageSize: 100 }),
@@ -505,8 +525,6 @@ export default function CustomerDetail() {
         getCustomerEmails(id, 'all', ''),
       ])
       setCustContacts(contactsRes.list)
-      setCustOrders(ordersRes.list)
-      setCustPayments(paymentsRes.list)
       setCustOpps(oppsRes.list)
       setCustQuotes(quotesRes.list)
       // 后端已按 customerId 过滤；这里二次兜底，确保只统计当前客户
@@ -527,6 +545,26 @@ export default function CustomerDetail() {
     fetchRelated()
   }, [fetchRelated])
 
+  // 邮件箱：切到「邮件箱」tab 或切换过滤/搜索时拉取（含未回复提醒）
+  useEffect(() => {
+    if (!id || customer?.id !== id || loading || error || activeTab !== 'mailbox') return
+    let cancelled = false
+    setMailboxLoading(true)
+    Promise.all([
+      getCustomerEmails(id, mailboxFilter, mailboxSearch),
+      getEmailReminders(id),
+    ])
+      .then(([emailsRes, rem]) => {
+        if (cancelled) return
+        setCustomerEmails(emailsRes.list)
+        setEmailStats(emailsRes.stats)
+        setEmailReminders(rem)
+      })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setMailboxLoading(false) })
+    return () => { cancelled = true }
+  }, [id, customer?.id, loading, error, activeTab, mailboxFilter, mailboxSearch])
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-24 text-gray-400">
@@ -543,26 +581,6 @@ export default function CustomerDetail() {
       </div>
     )
   }
-
-  // 邮件箱：切到「邮件箱」tab 或切换过滤/搜索时拉取（含未回复提醒）
-  useEffect(() => {
-    if (!id || activeTab !== 'mailbox') return
-    let cancelled = false
-    setMailboxLoading(true)
-    Promise.all([
-      getCustomerEmails(id, mailboxFilter, mailboxSearch),
-      getEmailReminders(id),
-    ])
-      .then(([emailsRes, rem]) => {
-        if (cancelled) return
-        setCustomerEmails(emailsRes.list)
-        setEmailStats(emailsRes.stats)
-        setEmailReminders(rem)
-      })
-      .catch(() => {})
-      .finally(() => { if (!cancelled) setMailboxLoading(false) })
-    return () => { cancelled = true }
-  }, [id, activeTab, mailboxFilter, mailboxSearch])
 
   // 邮件自动归集：把同步进来的往来邮件映射成时间轴条目，与跟进记录合并
   const emailToTimelineItem = (m: EmailMessage): any => {
@@ -619,13 +637,24 @@ export default function CustomerDetail() {
   const channelStats = custTimeline.reduce<Record<string, number>>((acc, e) => { acc[e.channel || '系统'] = (acc[e.channel || '系统'] || 0) + 1; return acc }, {})
   const allChannels = ['全部', ...Array.from(new Set(custTimeline.map(e => e.channel || '系统')))]
 
-  const totalOrderAmount = custOrders.reduce((sum, o) => sum + o.amount, 0)
-  const totalPaymentReceived = custPayments.reduce((sum, p) => sum + (p.amount || 0), 0)
+  const ledger = finance?.path === financePath && customer.id === id ? finance.data : null
+  const financeStatus = finance?.path === financePath && !finance.data ? '未核实' : '核对中'
+  const custOrders = ledger?.orders ?? []
+  const custPayments = ledger?.payments ?? []
+  const receivedPayments = custPayments.filter(payment => paymentStatus(payment.status) === 'RECEIVED')
+  const pendingPayments = custPayments.filter(payment => paymentStatus(payment.status) === 'PENDING')
+  const hasReceipt = receivedPayments.some(payment => payment.amount > 0)
   const totalOppAmount = custOpps.reduce((sum, o) => sum + (o.expectedAmount || 0), 0)
 
   const stageIndex = followStages.indexOf(customer.followStage)
 
   const fmtMoney = (v: number) => '¥' + v.toLocaleString()
+  const external = basePath === '/export'
+  const financeTotal = (rows: { amount: number; piCurrency?: string | null }[]) => !ledger ? financeStatus :
+    external ? formatPiTotals(piTotals(rows)) : fmtMoney(rows.reduce((sum, row) => sum + row.amount, 0))
+  const financeAmount = (row: { amount: number; piCurrency?: string | null }) =>
+    external ? formatPiAmount(row.amount, row.piCurrency) : fmtMoney(row.amount)
+  const receiptStage = !ledger ? financeStatus : hasReceipt ? '已有到账（非结清）' : '尚无到账'
 
   const buildCreateLink = (resource: 'opportunities' | 'orders' | 'collections') => {
     const params = new URLSearchParams({
@@ -745,25 +774,29 @@ export default function CustomerDetail() {
             <div className="text-lg font-bold text-gray-900 mt-0.5">{custOpps.length}</div>
           </div>
           <div className="bg-gray-50 rounded-lg p-3 text-center">
-            <div className="text-xs text-gray-400">商机金额</div>
+            <div className="text-xs text-gray-400">商机预计金额（非业绩）</div>
             <div className="text-lg font-bold text-gray-900 mt-0.5">{fmtMoney(totalOppAmount)}</div>
           </div>
           <div className="bg-gray-50 rounded-lg p-3 text-center">
-            <div className="text-xs text-gray-400">订单金额</div>
-            <div className="text-lg font-bold text-brand-600 mt-0.5">{fmtMoney(totalOrderAmount)}</div>
+            <div className="text-xs text-gray-400">订单未税金额</div>
+            <div className="text-lg font-bold text-brand-600 mt-0.5">{ledger ? orderNetTotal(custOrders, external) : financeStatus}</div>
+            {!external && <div className="text-xs text-gray-500">含税合同额：{financeTotal(custOrders)}</div>}
           </div>
           <div className="bg-gray-50 rounded-lg p-3 text-center">
             <div className="text-xs text-gray-400">已回款</div>
-            <div className="text-lg font-bold text-green-600 mt-0.5">{fmtMoney(totalPaymentReceived)}</div>
+            <div className="text-lg font-bold text-green-600 mt-0.5">{financeTotal(receivedPayments)}</div>
           </div>
         </div>
       </div>
 
       {/* Tabs */}
+      {financeStatus === '未核实' && !ledger && <p role="alert" className="text-sm text-amber-700">订单与回款未能完整读取。
+        <button type="button" className="ml-2 underline" onClick={() => setFinanceRetry(value => value + 1)}>重新核对</button></p>}
+      {external && ledger && <p className="text-xs text-gray-500">订单与回款按关联 PI 原币分别汇总，不折算。币种待核：订单 {custOrders.filter(order => !order.piCurrency).length} 笔，回款 {custPayments.filter(payment => !payment.piCurrency).length} 笔，均不计入金额。</p>}
       <div className="bg-white rounded-xl shadow-sm border border-gray-100">
         <div className="border-b border-gray-100 overflow-x-auto">
           <nav className="flex px-1 min-w-max">
-            {tabs.map((tab) => (
+            {tabs.filter(tab => tab.key !== 'contracts' || domesticContracts).map((tab) => (
               <button
                 key={tab.key}
                 onClick={() => setActiveTab(tab.key)}
@@ -789,12 +822,15 @@ export default function CustomerDetail() {
                 <div className="flex items-stretch gap-1 overflow-x-auto pb-1">
                   {(() => {
                     const isExternal = customer.salesType === 'EXTERNAL'
-                    const loopStages: { key: string; label: string; count: number; done: boolean; tab: TabKey }[] = [
+                    const domesticDone = custContracts.some(contract => isEffectiveDomesticContract(contract, customer.id)) || custOrders.some(order => order.contractId)
+                    const hasDraft = custContracts.some(contract => contract.customerId === customer.id && contract.salesType === 'INTERNAL' && contract.status === 'DRAFT')
+                    const loopStages: { key: string; label: string; count: number; done: boolean; tab: TabKey; stateLabel?: string }[] = [
                       { key: 'opp', label: t('loop.opp'), count: custOpps.length, done: custOpps.some(o => o.stage === 'WON'), tab: 'opportunities' },
                       { key: 'quote', label: t('loop.quote'), count: custQuotes.length, done: custQuotes.length > 0, tab: 'quotations' },
-                      { key: 'contract', label: t('loop.contract'), count: isExternal ? custPis.length : custContracts.length, done: isExternal ? (custPis.length > 0 || custOrders.some(o => o.piId)) : (custContracts.length > 0 || custOrders.some(o => o.contractId)), tab: 'orders' },
+                      { key: 'contract', label: t('loop.contract'), count: isExternal ? custPis.length : custContracts.length, done: isExternal ? (custPis.length > 0 || custOrders.some(o => o.piId)) : domesticDone, tab: domesticContracts ? 'contracts' : 'orders',
+                        stateLabel: !isExternal && !domesticDone && hasDraft ? '草稿未签署' : undefined },
                       { key: 'order', label: t('loop.order'), count: custOrders.length, done: custOrders.length > 0, tab: 'orders' },
-                      { key: 'payment', label: t('loop.payment'), count: custPayments.length, done: totalPaymentReceived > 0, tab: 'payments' },
+                      { key: 'payment', label: t('loop.payment'), count: receivedPayments.length, done: hasReceipt, tab: 'payments' },
                     ]
                     return loopStages.map((s, i) => (
                       <Fragment key={s.key}>
@@ -804,9 +840,9 @@ export default function CustomerDetail() {
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className={`text-xs font-medium ${s.done ? 'text-green-700' : 'text-gray-500'}`}>{s.label}</span>
-                            <span className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-bold ${s.done ? 'bg-green-500 text-white' : 'bg-gray-300 text-white'}`}>{s.count}</span>
+                            <span className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-bold ${s.done ? 'bg-green-500 text-white' : 'bg-gray-300 text-white'}`}>{!ledger && (s.key === 'order' || s.key === 'payment') ? '—' : s.count}</span>
                           </div>
-                          <div className={`mt-1.5 text-[10px] ${s.done ? 'text-green-600' : 'text-gray-400'}`}>{s.done ? '已完成' : '未完成'}</div>
+                          <div className={`mt-1.5 text-[10px] ${s.done ? 'text-green-600' : 'text-gray-400'}`}>{s.stateLabel ?? (s.key === 'payment' ? receiptStage : s.key === 'order' && !ledger ? financeStatus : s.done ? '已完成' : '未完成')}</div>
                         </button>
                         {i < loopStages.length - 1 && <ChevronRight size={16} className="self-center text-gray-300 shrink-0" />}
                       </Fragment>
@@ -1451,6 +1487,7 @@ export default function CustomerDetail() {
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
                         <div className="font-medium text-gray-900">{opp.name}</div>
+                        <div className="mt-1 break-all text-xs text-gray-500">{opp.code ? '商机编号' : '商机记录 ID'}：{opp.code || opp.id}</div>
                         <div className="flex items-center gap-2 mt-1 text-xs text-gray-400">
                           <Calendar size={12} /> 预计成交：{opp.expectedCloseDate || '-'}
                           <span className="mx-1">·</span>
@@ -1512,28 +1549,32 @@ export default function CustomerDetail() {
                 <div className="text-center py-12 text-gray-400">暂无报价</div>
               ) : (
                 custQuotes.map((q) => (
-                  <div key={q.id} onClick={() => navigate(`${basePath}/quotations/${q.id}`)} className="card cursor-pointer hover:shadow-md hover:border-gray-300 transition-all">
+                  <button key={q.id} type="button" onClick={() => navigate(`${basePath}/quotations/${q.id}/edit`)} className="card w-full text-left cursor-pointer hover:shadow-md hover:border-gray-300 transition-all">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-sm text-gray-500">{q.code}</span>
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-medium ${quotationStatusColors[q.status] || 'bg-gray-50 text-gray-600'}`}>{quotationStatusLabels[q.status] || q.status}</span>
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-medium ${quotationStatusColors[q.status.toLowerCase()] || 'bg-gray-50 text-gray-600'}`}>{quotationStatusLabels[q.status.toLowerCase()] || q.status}</span>
                         </div>
                         <div className="text-sm font-medium text-gray-900 mt-1">{q.customerName}</div>
                       </div>
-                      <span className="text-lg font-bold text-brand-600">{fmtMoney(q.amount)}</span>
+                      <span className="text-sm font-semibold text-brand-600">{!external && `含税 ${fmtMoney(q.amount)} · `}未税 {q.amountWithoutTax == null ? '待核对' : fmtMoney(q.amountWithoutTax)}</span>
                     </div>
-                  </div>
+                  </button>
                 ))
               )}
             </div>
           )}
 
+          {activeTab === 'contracts' &&
+            <CustomerContracts key={customer.id} customerId={customer.id} customerName={customer.name}
+              onStatusRead={record => setCustContracts(items => items.map(item => item.id === record.id ? { ...item, status: record.status } : item))} />}
+
           {/* Orders Tab */}
           {activeTab === 'orders' && (
             <div className="space-y-3">
-              {relLoading ? (
-                <div className="flex items-center justify-center py-12 text-gray-400"><Loader2 size={20} className="animate-spin mr-2" /> 加载中...</div>
+              {!ledger ? (
+                <div className="text-center py-12 text-gray-400">{financeStatus}</div>
               ) : custOrders.length === 0 ? (
                 <div className="text-center py-12 text-gray-400">暂无订单</div>
               ) : (
@@ -1551,7 +1592,7 @@ export default function CustomerDetail() {
                           {o.salesPerson && <span>{o.salesPerson}</span>}
                         </div>
                       </div>
-                      <span className="text-lg font-bold text-brand-600">{fmtMoney(o.amount)}</span>
+                      <span className="text-lg font-bold text-brand-600">{!external && `含税 ${fmtMoney(o.amount)} · `}未税 {orderNetLabel(o, external)}</span>
                     </div>
                   </div>
                 ))
@@ -1562,13 +1603,15 @@ export default function CustomerDetail() {
           {/* Payments Tab */}
           {activeTab === 'payments' && (
             <div className="space-y-3">
-              {custPayments.length === 0 ? (
+              {!ledger ? (
+                <div className="text-center py-12 text-gray-400">{financeStatus}</div>
+              ) : custPayments.length === 0 ? (
                 <div className="text-center py-12 text-gray-400">暂无回款记录</div>
               ) : (
                 <>
                   <div className="flex items-center gap-4 mb-3">
-                    <div className="text-sm text-gray-500">回款总额：<span className="font-bold text-green-600">{fmtMoney(totalPaymentReceived)}</span></div>
-                    <div className="text-sm text-gray-500">待回款：<span className="font-bold text-orange-600">{fmtMoney(custPayments.filter(p => p.status === 'pending').reduce((s, p) => s + p.amount, 0))}</span></div>
+                    <div className="text-sm text-gray-500">已到账：<span className="font-bold text-green-600">{financeTotal(receivedPayments)}</span></div>
+                    <div className="text-sm text-gray-500">待回款：<span className="font-bold text-orange-600">{financeTotal(pendingPayments)}</span></div>
                   </div>
                   {custPayments.map((p) => (
                     <div key={p.id} className="card">
@@ -1577,8 +1620,8 @@ export default function CustomerDetail() {
                           <div className="flex items-center gap-2">
                             <span className="font-mono text-sm text-gray-500">{p.paymentCode}</span>
                             <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-gray-50 text-gray-600">{p.type ? (paymentTypeLabels[p.type] || p.type) : '其他'}</span>
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${p.status === 'received' ? 'bg-green-50 text-green-600' : 'bg-yellow-50 text-yellow-600'}`}>
-                              {p.status === 'received' ? '已到账' : '待回款'}
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${paymentStatus(p.status) === 'RECEIVED' ? 'bg-green-50 text-green-600' : 'bg-yellow-50 text-yellow-600'}`}>
+                              {paymentStatusLabel(p.status)}
                             </span>
                           </div>
                           <div className="flex items-center gap-3 mt-1 text-xs text-gray-400">
@@ -1586,7 +1629,7 @@ export default function CustomerDetail() {
                             {p.receivedDate && <span>到账：{p.receivedDate}</span>}
                           </div>
                         </div>
-                        <span className={`text-lg font-bold ${p.status === 'received' ? 'text-green-600' : 'text-orange-500'}`}>{fmtMoney(p.amount)}</span>
+                        <span className={`text-lg font-bold ${paymentStatus(p.status) === 'RECEIVED' ? 'text-green-600' : 'text-orange-500'}`}>{financeAmount(p)}</span>
                       </div>
                     </div>
                   ))}

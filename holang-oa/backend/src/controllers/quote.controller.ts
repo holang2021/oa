@@ -16,7 +16,8 @@ const createQuoteSchema = z.object({
     .array(
       z.object({
         productId: z.string().min(1, '产品ID不能为空'),
-        quantity: z.number().min(1, '数量至少为1'),
+        unitPrice: z.number().finite().nonnegative().optional(),
+        quantity: z.number().int('数量须为正整数').min(1, '数量至少为1'),
         discount: z.number().min(0).max(100).default(0),
       })
     )
@@ -91,6 +92,16 @@ export const acceptQuote = async (req: AuthRequest, res: Response, next: NextFun
 };
 
 const updateQuoteSchema = z.object({
+  expectedUpdatedAt: z.string().datetime().optional(),
+  customerId: z.string().min(1).optional(),
+  taxRate: z.number().min(0).max(100).optional(),
+  items: z.array(z.object({
+    id: z.string().min(1),
+    productId: z.string().min(1),
+    quantity: z.number().int().positive(),
+    unitPrice: z.number().nonnegative(),
+    discount: z.number().min(0).max(100),
+  })).min(1).optional(),
   discount: z.number().min(0).max(100).optional(),
   validUntil: z.string().datetime().optional().nullable(),
   notes: z.string().optional(),

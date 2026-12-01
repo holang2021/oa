@@ -1,12 +1,36 @@
 // ============================================================
 // 合同 API 服务（内销 INTERNAL）
-// 消费已有 GET /contracts，按 customerId 过滤
 // ============================================================
 import api, { PaginatedData } from './api'
+
+export interface ContractDetail {
+  id: string
+  contractNumber: string
+  customerId: string
+  quoteRef: string | null
+  salesType: string
+  status: string
+  signedAt: string | null
+  expiresAt: string | null
+  notes: string | null
+}
+
+export function createDomesticContractDraft(input: { customerId: string; quoteRef: string; notes?: string }) {
+  return api.post<{ id: string }>('/contracts', input)
+}
+
+export function readContractById(id: string) {
+  return api.get<ContractDetail>(`/contracts/${encodeURIComponent(id)}`)
+}
+
+export function confirmDomesticContract(id: string) {
+  return api.post<ContractDetail>(`/contracts/${encodeURIComponent(id)}/confirm`)
+}
 
 // 后端 Prisma 返回的原始合同数据
 export interface ContractRaw {
   id: string
+  contractNumber?: string | null
   contractNo?: string | null
   customerId?: string | null
   orderId?: string | null
@@ -34,7 +58,7 @@ export interface Contract {
 export function mapContract(raw: ContractRaw): Contract {
   return {
     id: raw.id,
-    contractNo: raw.contractNo || '',
+    contractNo: raw.contractNumber || raw.contractNo || '',
     customerId: raw.customerId ?? null,
     orderId: raw.orderId ?? null,
     salesType: raw.salesType || '',
@@ -55,7 +79,7 @@ export interface ContractQuery {
 }
 
 // 获取合同列表
-export async function getContracts(params: ContractQuery = {}) {
+export async function getContractPage(params: ContractQuery) {
   const res = await api.get<PaginatedData<ContractRaw>>('/contracts', {
     page: params.page || 1,
     pageSize: params.pageSize || 50,
@@ -69,5 +93,25 @@ export async function getContracts(params: ContractQuery = {}) {
       pagination: res.data.pagination,
     }
   }
-  return { list: [], pagination: { page: 1, pageSize: 50, total: 0, totalPages: 0 } }
+  throw new Error(res.message || '读取合同失败')
+}
+
+export async function getContracts(params: ContractQuery = {}) {
+  return getContractPage(params).catch(() => ({
+    list: [], pagination: { page: 1, pageSize: 50, total: 0, totalPages: 0 },
+  }))
+}
+
+export function isEffectiveDomesticContract(contract: Contract, customerId: string) {
+  return contract.customerId === customerId && contract.salesType.toUpperCase() === 'INTERNAL' &&
+    (contract.status === 'CONFIRMED' || contract.status === 'ACTIVE')
+}
+
+export async function getDomesticOrderContracts(customerId: string) {
+  const contracts: Contract[] = []
+  for (let page = 1; ; page++) {
+    const result = await getContractPage({ customerId, salesType: 'INTERNAL', page, pageSize: 100 })
+    contracts.push(...result.list.filter(contract => isEffectiveDomesticContract(contract, customerId)))
+    if (page >= result.pagination.totalPages || !result.list.length) return contracts
+  }
 }

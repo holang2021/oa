@@ -89,6 +89,8 @@ export interface Role {
   menuPermissions: MenuRoute[]
   // 操作权限
   actionPermissions: ActionPermission[]
+  canCreateOwnExportDraft?: boolean
+  canReviewDirectExports?: boolean
   // 数据权限范围
   dataScope: 'all' | 'department' | 'self' | 'none'
   // 是否可管理角色
@@ -128,6 +130,7 @@ export const DEFAULT_ROLES: Role[] = [
   },
   {
     id: 'sales_manager',
+    canReviewDirectExports: true,
     name: '销售经理',
     nameEn: 'Sales Manager',
     description: '可查看团队数据，审批下属报价/订单',
@@ -156,6 +159,7 @@ export const DEFAULT_ROLES: Role[] = [
   },
   {
     id: 'sales',
+    canCreateOwnExportDraft: true,
     name: '销售员',
     nameEn: 'Sales Representative',
     description: '只能查看自己负责的客户和订单',

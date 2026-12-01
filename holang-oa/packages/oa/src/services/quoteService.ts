@@ -21,7 +21,11 @@ export interface QuoteRaw {
   items?: Array<{
     id: string
     productId: string
-    product?: { id: string; name: string; model?: string | null } | null
+    product?: { id: string; name: string; model?: string | null; spec?: string | null } | null
+    name?: string | null
+    model?: string | null
+    spec?: string | null
+    unit?: string | null
     quantity: number
     unitPrice: number
     discount: number
@@ -37,7 +41,7 @@ export interface Quote {
   customerName: string
   salesType: string
   amount: number              // totalAmount
-  amountWithoutTax: number    // 未税金额
+  amountWithoutTax: number | null    // 未税金额
   taxRate: number             // 增值税税率(%)：13/6/0(未税)；外销=0
   discount: number
   validUntil: string
@@ -45,6 +49,7 @@ export interface Quote {
   notes: string
   createdAt: string
   creatorName: string
+  updatedAt: string
   items: QuoteRaw['items']
 }
 
@@ -57,7 +62,7 @@ export function mapQuote(raw: QuoteRaw): Quote {
     customerName: raw.customer?.companyName || '',
     salesType: raw.salesType || '',
     amount: raw.totalAmount || 0,
-    amountWithoutTax: raw.amountWithoutTax || 0,
+    amountWithoutTax: raw.amountWithoutTax ?? null,
     taxRate: raw.taxRate ?? 13,
     discount: raw.discount || 0,
     validUntil: raw.validUntil || '',
@@ -65,6 +70,7 @@ export function mapQuote(raw: QuoteRaw): Quote {
     notes: raw.notes || '',
     createdAt: raw.createdAt || '',
     creatorName: raw.creator?.name || '',
+    updatedAt: raw.updatedAt,
     items: raw.items,
   }
 }
@@ -77,6 +83,10 @@ export interface QuoteQuery {
   status?: string
   customerId?: string
   salesType?: string
+}
+
+export function canDraftDomesticContract(quote: Quote) {
+  return quote.salesType === 'INTERNAL' && quote.status === 'ACCEPTED' && !!quote.customerId
 }
 
 // 获取报价单列表

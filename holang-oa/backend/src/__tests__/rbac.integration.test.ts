@@ -13,6 +13,9 @@ interface Seed {
 }
 
 const seeds: Record<string, Seed> = {};
+const customerPrefix = '批次0_域隔离样本_';
+let internalCustomerId: string;
+let externalCustomerId: string;
 
 function auth(user: Seed) {
   return { Authorization: `Bearer ${user.token}` };
@@ -44,11 +47,19 @@ beforeAll(async () => {
     });
     seeds[s.key] = { id: u.id, token: generateToken({ id: u.id, name: u.name, role: s.role }) };
   }
+  const internal = await prisma.customer.create({ data: {
+    companyName: customerPrefix + '内销', salesType: 'INTERNAL', salesOwnerId: seeds.internal.id,
+  } });
+  const external = await prisma.customer.create({ data: {
+    companyName: customerPrefix + '外销', salesType: 'EXTERNAL', salesOwnerId: seeds.external.id,
+  } });
+  internalCustomerId = internal.id;
+  externalCustomerId = external.id;
 });
 
 afterAll(async () => {
-  await prisma.user.deleteMany({ where: { email: { contains: DOMAIN } } });
   await prisma.customer.deleteMany({ where: { companyName: { contains: '批次0' } } });
+  await prisma.user.deleteMany({ where: { email: { contains: DOMAIN } } });
   await prisma.$disconnect();
 });
 
@@ -75,32 +86,27 @@ describe('D1 集成：导出权限（H-2 防下载硬约束）', () => {
 
 describe('D4 集成：销售域隔离（公海/客户主数据 可看不可下 + 按域隔离）', () => {
   it('内销销售仅见 INTERNAL 客户，且 EXTERNAL 客户被隔离', async () => {
-    const extSample = await prisma.customer.findFirst({ where: { salesType: 'EXTERNAL' } });
-    const res = await request(app).get('/api/v1/customers').set(auth(seeds.internal));
+    const res = await request(app).get('/api/v1/customers').query({ search: customerPrefix }).set(auth(seeds.internal));
     expect(res.status).toBe(200);
     const list: any[] = res.body?.data?.list ?? [];
-    // 全部为内销域
-    expect(list.every((c) => c.salesType === 'INTERNAL')).toBe(true);
-    // 若存在外销样本，绝不应出现在内销销售视野中
-    if (extSample) {
-      expect(list.find((c) => c.id === extSample.id)).toBeUndefined();
-    }
+    expect(list.map(customer => customer.id)).toEqual([internalCustomerId]);
+    expect(list[0].salesType).toBe('INTERNAL');
   });
 
   it('外销销售仅见 EXTERNAL 客户', async () => {
-    const res = await request(app).get('/api/v1/customers').set(auth(seeds.external));
+    const res = await request(app).get('/api/v1/customers').query({ search: customerPrefix }).set(auth(seeds.external));
     expect(res.status).toBe(200);
     const list: any[] = res.body?.data?.list ?? [];
-    expect(list.every((c) => c.salesType === 'EXTERNAL')).toBe(true);
+    expect(list.map(customer => customer.id)).toEqual([externalCustomerId]);
+    expect(list[0].salesType).toBe('EXTERNAL');
   });
 
   it('ADMIN(全域) 可见全部客户', async () => {
-    const res = await request(app).get('/api/v1/customers').set(auth(seeds.admin));
+    const res = await request(app).get('/api/v1/customers').query({ search: customerPrefix }).set(auth(seeds.admin));
     expect(res.status).toBe(200);
     const list: any[] = res.body?.data?.list ?? [];
-    const total = await prisma.customer.count();
-    expect(list.length).toBeGreaterThan(0);
-    expect(list.length).toBeLessThanOrEqual(total);
+    expect(list.map(customer => customer.id).sort()).toEqual([internalCustomerId, externalCustomerId].sort());
+    expect(res.body.data.pagination.total).toBe(2);
   });
 });
 

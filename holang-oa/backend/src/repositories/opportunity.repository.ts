@@ -21,6 +21,7 @@ export interface CreateOpportunityInput {
 }
 
 export interface OpportunityFilter {
+  mineForUserId?: string;
   search?: string;
   stage?: string;
   customerId?: string;
@@ -105,6 +106,15 @@ export async function findOpportunities(filter: OpportunityFilter) {
   if (filter.salesOwnerId) where.salesOwnerId = filter.salesOwnerId;
   if (typeof filter.inPublicPool === 'boolean') where.inPublicPool = filter.inPublicPool;
   if (filter.ownerId) where.ownerId = filter.ownerId;
+  if (filter.mineForUserId !== undefined) {
+    where.inPublicPool = false;
+    where.AND = [{
+      OR: [
+        { ownerId: filter.mineForUserId },
+        { ownerId: null, salesOwnerId: filter.mineForUserId },
+      ],
+    }];
+  }
 
   const [list, total] = await Promise.all([
     prisma.opportunity.findMany({

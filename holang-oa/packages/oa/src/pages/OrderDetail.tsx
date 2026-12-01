@@ -5,6 +5,8 @@ import { useI18n } from '../i18n/I18nContext'
 import { getOrderById } from '../services/orderService'
 import { getCustomerById } from '../services/customerService'
 import type { Order } from '../services/orderService'
+import { formatPiAmount } from '../services/piMoney'
+import { orderNetLabel } from '../services/orderMoney'
 import ApprovalPanel from '../components/ApprovalPanel'
 import { usePrintPreview } from '../components/PrintPreview'
 
@@ -99,7 +101,9 @@ export default function OrderDetail() {
     )
   }
 
-  const fmtMoney = (v: number) => '\u00A5' + v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const fmtMoney = (value: number, itemCurrency?: string | null) => basePath === '/export'
+    ? formatPiAmount(value, itemCurrency || order.piCurrency)
+    : '\u00A5' + value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
   const handleCreatePayment = () => {
     const params = new URLSearchParams({
@@ -110,19 +114,22 @@ export default function OrderDetail() {
     navigate(`${basePath}/collections/new?${params.toString()}`)
   }
 
+  const contractTotal = basePath === '/export' ? `未税 ${orderNetLabel(order, true)}` :
+    `含税 ${fmtMoney(order.amount)} / 未税 ${orderNetLabel(order, false)}`
+
   const handlePrint = () => {
     openPreview('tpl-order-print', {
       orderNo: order.code,
       customerName: customerName || order.customerId,
-      orderDate: order.createdAt,
+      orderDate: order.orderDate?.slice(0, 10) || '',
       deliveryDate: order.deliveryDate,
-      totalAmount: fmtMoney(order.amount),
+      totalAmount: contractTotal,
       items: (order.items || []).map((item, i) => ({
         name: item.productName,
         spec: item.spec || '',
         qty: item.quantity,
-        price: fmtMoney(item.unitPrice),
-        amount: fmtMoney(item.subtotal),
+        price: fmtMoney(item.unitPrice, item.currency),
+        amount: fmtMoney(item.subtotal, item.currency),
       })),
     })
   }
@@ -161,12 +168,19 @@ export default function OrderDetail() {
               ? <span className="text-brand-600 hover:underline cursor-pointer" onClick={() => navigate(`${basePath}/customers/${order.customerId}`)}>{customerName}</span>
               : order.customerId
           } />
-          <InfoItem icon={<Calendar size={12} />} label="订单日期" value={order.createdAt} />
+          <InfoItem icon={<Calendar size={12} />} label="订单日期" value={order.orderDate?.slice(0, 10) || '未记录'} />
+          <InfoItem icon={<Calendar size={12} />} label="业绩确认时间（北京时间）" value={order.confirmation
+            ? new Date(order.confirmation.at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })
+            : ['DRAFT', 'PENDING'].includes(order.status.toUpperCase()) ? '尚未确认' : '无确认记录，月份待核'} />
+          {order.confirmation && <InfoItem icon={<DollarSign size={12} />} label="确认时未税基数" value={
+            (order.confirmation.netAmount == null ? '金额待核' : formatPiAmount(order.confirmation.netAmount, order.confirmation.currency))
+            + (order.confirmation.ownerKnown ? '' : '（负责人待核）')
+          } />}
           <InfoItem icon={<Truck size={12} />} label="交货日期" value={order.deliveryDate || '-'} />
           <InfoItem icon={<Calendar size={12} />} label="期望交付日期" value={order.expectedDeliveryDate || '-'} />
           <InfoItem icon={<DollarSign size={12} />} label="订单状态" value={<span className={`px-2 py-0.5 rounded text-[10px] font-medium ${orderStatusColors[order.status]}`}>{orderStatusLabels[order.status]}</span>} />
-          <InfoItem icon={<DollarSign size={12} />} label="总金额" value={<span className="text-lg font-bold text-brand-600">{fmtMoney(order.amount)}</span>} />
-          <InfoItem icon={<DollarSign size={12} />} label="未税金额" value={<span className="font-medium text-gray-700">{fmtMoney(order.amountWithoutTax || 0)}</span>} />
+          {basePath !== '/export' && <InfoItem icon={<DollarSign size={12} />} label="含税合同额" value={<span className="font-medium text-gray-700">{fmtMoney(order.amount)}</span>} />}
+          <InfoItem icon={<DollarSign size={12} />} label="未税金额" value={<span className="text-lg font-bold text-brand-600">{orderNetLabel(order, basePath === '/export')}</span>} />
           <InfoItem icon={<User size={12} />} label="销售负责人" value={order.salesPerson || '-'} />
           <InfoItem icon={<FileText size={12} />} label="业务线" value={order.businessLine === 'industrial' ? '工业' : order.businessLine === 'retail' ? '零售' : order.businessLine === 'oem' ? 'OEM' : (order.businessLine || '-')} />
           <InfoItem icon={<FileText size={12} />} label="签约主体" value={order.contractEntity || '-'} />
@@ -207,7 +221,7 @@ export default function OrderDetail() {
             <span className="text-xs text-gray-400">共 {(order.items || []).length} 项</span>
           </div>
           <div className="text-sm text-gray-500">
-            合计：<span className="text-lg font-bold text-brand-600">{fmtMoney(order.amount)}</span>
+            合计：<span className="text-lg font-bold text-brand-600">{contractTotal}</span>
           </div>
         </div>
 
@@ -234,16 +248,16 @@ export default function OrderDetail() {
                       <td className="px-3 py-2.5 font-medium text-gray-900">{item.productName}</td>
                       <td className="px-3 py-2.5 text-gray-500 text-xs max-w-xs truncate">{item.spec || '-'}</td>
                       <td className="px-3 py-2.5 text-right text-gray-700">{item.quantity} {item.unit || ''}</td>
-                      <td className="px-3 py-2.5 text-right text-gray-700">{fmtMoney(item.unitPrice)}</td>
+                      <td className="px-3 py-2.5 text-right text-gray-700">{fmtMoney(item.unitPrice, item.currency)}</td>
                       <td className="px-3 py-2.5 text-right text-gray-500">{item.taxRate != null ? item.taxRate + '%' : '-'}</td>
-                      <td className="px-3 py-2.5 text-right font-medium text-gray-900">{fmtMoney(item.subtotal)}</td>
+                      <td className="px-3 py-2.5 text-right font-medium text-gray-900">{fmtMoney(item.subtotal, item.currency)}</td>
                     </tr>
                   ))}
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 border-gray-200">
                     <td colSpan={6} className="px-3 py-2.5 text-right text-sm font-medium text-gray-500">合计</td>
-                    <td className="px-3 py-2.5 text-right text-lg font-bold text-brand-600">{fmtMoney(order.amount)}</td>
+                    <td className="px-3 py-2.5 text-right text-lg font-bold text-brand-600">{contractTotal}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -265,7 +279,7 @@ export default function OrderDetail() {
                     </div>
                     <div className="text-right">
                       <span className="text-gray-400">\u5355\u4EF7：</span>
-                      <span className="text-gray-700">{fmtMoney(item.unitPrice)}</span>
+                      <span className="text-gray-700">{fmtMoney(item.unitPrice, item.currency)}</span>
                     </div>
                     <div>
                       <span className="text-gray-400">\u7A0E\u7387：</span>
@@ -273,14 +287,14 @@ export default function OrderDetail() {
                     </div>
                     <div className="text-right">
                       <span className="text-gray-400">\u5C0F\u8BA1：</span>
-                      <span className="font-medium text-gray-900">{fmtMoney(item.subtotal)}</span>
+                      <span className="font-medium text-gray-900">{fmtMoney(item.subtotal, item.currency)}</span>
                     </div>
                   </div>
                 </div>
               ))}
               <div className="flex justify-end pt-2 border-t border-gray-200">
                 <div className="text-sm text-gray-500">
-                  合计：<span className="text-lg font-bold text-brand-600">{fmtMoney(order.amount)}</span>
+                  合计：<span className="text-lg font-bold text-brand-600">{contractTotal}</span>
                 </div>
               </div>
             </div>

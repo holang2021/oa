@@ -43,6 +43,7 @@ export interface WecomDept {
 }
 
 export interface WecomRawUser {
+  direct_leader?: unknown
   userid: string
   name: string
   department?: number[]
@@ -102,7 +103,7 @@ export async function getUsers(): Promise<WecomRawUser[]> {
   return (data.userlist || []) as WecomRawUser[]
 }
 
-export async function getContacts(): Promise<WecomContactsResult> {
+export async function getDirectorySnapshot() {
   const [depts, users] = await Promise.all([getDepartments(), getUsers()])
   const deptMap = new Map<number, string>()
   depts.forEach(d => deptMap.set(d.id, d.name))
@@ -127,6 +128,11 @@ export async function getContacts(): Promise<WecomContactsResult> {
       enable: u.enable ?? 1,
     }
   })
+  return { list, departments, reporting: users.map(user => ({ userid: user.userid, direct_leader: user.direct_leader })) }
+}
+
+export async function getContacts(): Promise<WecomContactsResult> {
+  const { list, departments } = await getDirectorySnapshot()
   return { list, departments }
 }
 

@@ -3,7 +3,8 @@ import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { ArrowLeft, Save, FileText, Plus, Trash2, ArrowUp, ArrowDown, Settings, GripVertical } from 'lucide-react'
 import { getCustomers } from '../services/customerService'
 import { getProducts, type Product } from '../services/productService'
-import { getQuoteById, createQuoteApi, updateQuoteApi } from '../services/quoteService'
+import { canDraftDomesticContract, getQuoteById, createQuoteApi, updateQuoteApi } from '../services/quoteService'
+import ContractDraftEntry from '../components/ContractDraftEntry'
 import { useI18n } from '../i18n/I18nContext'
 import { useAuth } from '../contexts/AuthContext'
 import QuoteFieldConfig from './QuoteFieldConfig'
@@ -16,15 +17,23 @@ interface QuoteItemRow {
   name: string
   model: string
   spec: string
-  quantity: number
+  quantity: number | ''
   unit: string
   unitPrice: number
   discount: number
 }
 
+const roundMoney = (amount: number) => Math.round(amount * 100) / 100
+
+function lineAmount(item: QuoteItemRow) {
+  const amount = item.unitPrice * Number(item.quantity)
+  return item.isCustom ? amount : roundMoney(amount * (1 - item.discount / 100))
+}
+
 const uid = () => 'row_' + Math.random().toString(36).slice(2, 9)
 
 const emptyForm = () => ({
+  updatedAt: '',
   customerId: '',
   code: '',
   validUntil: '',
@@ -137,7 +146,7 @@ const PRODUCT_SPEC_TEMPLATE: Record<string, string> = {
   ].join('\n'),
 }
 
-function specTemplateFor(p?: { name?: string; model?: string | null; spec?: string | null }): string {
+function specTemplateFor(p?: { name?: string; model?: string | null; spec?: string | null } | null): string {
   if (!p) return ''
   // 优先级：产品库 spec（已有则尊重） → 型号模板 → 名称模板 → 空
   if (p.spec && p.spec.trim()) return p.spec
@@ -163,6 +172,7 @@ export default function QuotationForm() {
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(false)
   const [showPreview, setShowPreview] = useState(false)
+  const [contractSourceId, setContractSourceId] = useState<string | null>(null)
   const [showFieldCfg, setShowFieldCfg] = useState(false)
   // 档1：报价格段配置（前端 localStorage 原型）——字段定义 + 当前单据填写值
   const [quoteFields, setQuoteFields] = useState<QuoteFieldDef[]>([])
@@ -184,11 +194,14 @@ export default function QuotationForm() {
   }, [])
 
   useEffect(() => {
+    setContractSourceId(null)
     if (isEdit && id) {
       setLoading(true)
       getQuoteById(id).then(q => {
         if (q) {
+          setContractSourceId(canDraftDomesticContract(q) ? q.id : null)
           setForm({
+            updatedAt: q.updatedAt,
             customerId: q.customerId,
             code: q.code,
             validUntil: (q.validUntil || '').slice(0, 10),
@@ -204,13 +217,13 @@ export default function QuotationForm() {
             remarks: '',
             validDays: 30,
           })
-          setItems(((q.items as any[]) || []).map((it: any) => ({
-            uid: uid(),
+          setItems((q.items || []).map(it => ({
+            uid: it.id,
             isCustom: !it.productId,
             productId: it.productId || '',
-            name: it.name || '',
-            model: it.model || '',
-            spec: it.spec || '',
+            name: it.name ?? it.product?.name ?? '',
+            model: it.model ?? it.product?.model ?? '',
+            spec: it.spec ?? specTemplateFor(it.product),
             quantity: it.quantity,
             unit: it.unit || '台',
             unitPrice: it.unitPrice ?? 0,
@@ -220,8 +233,8 @@ export default function QuotationForm() {
         setLoading(false)
       }).catch(() => setLoading(false))
     } else {
-      const dateStr = new Date().toISOString().split('T')[0].replace(/-/g, '')
-      setForm(prev => ({ ...prev, code: `QT${dateStr}001` }))
+      setForm(emptyForm())
+      setItems([])
     }
   }, [id, isEdit])
 
@@ -248,7 +261,7 @@ export default function QuotationForm() {
         model: p?.model || '',
         unitPrice: p?.unitPrice || 0,
         unit: it.unit || '台',
-        spec: specTemplateFor(p) || it.spec,
+        spec: specTemplateFor(p),
       }
     }))
   }
@@ -276,32 +289,38 @@ export default function QuotationForm() {
     })
   }
 
-  // 单价即折后价：行项总价 = 单价 × 数量（不再额外乘行项折扣）
-  const lineAmount = (it: QuoteItemRow) => (Number(it.unitPrice) || 0) * (Number(it.quantity) || 0)
-
   // 计价
   const rate = isExportRoute ? 0 : (form.taxRate ?? 0)
   const isTaxFree = rate === 0
   const preDiscount = items.reduce((a, it) => a + lineAmount(it), 0)
-  const totalTaxed = preDiscount * (1 - (Number(form.discount) || 0) / 100)
-  const totalUntaxed = isTaxFree ? totalTaxed : Math.round((totalTaxed / (1 + rate / 100)) * 100) / 100
+  const totalTaxed = roundMoney(preDiscount * (1 - form.discount / 100))
+  const totalUntaxed = isTaxFree ? totalTaxed : roundMoney(totalTaxed / (1 + rate / 100))
   const totalSets = items.reduce((s, it) => s + (Number(it.quantity) || 0), 0)
 
   const selectedCustomer = customerList.find(c => c.id === form.customerId)
 
+  const quantitiesValid = () => {
+    const invalid = items.findIndex(({ quantity }) => quantity === '' || !Number.isSafeInteger(quantity) || quantity < 1)
+    if (invalid < 0) return true
+    alert(`第 ${invalid + 1} 行数量须填写正整数（至少 1）。`)
+    return false
+  }
+
   const handleSave = async () => {
     if (!form.customerId) { alert('请选择客户'); return }
     if (items.length === 0) { alert('请至少添加一条行项'); return }
+    if (!quantitiesValid()) return
     setSaving(true)
     try {
       const payload: any = {
         customerId: form.customerId,
         items: items.map(it => ({
+          id: isEdit ? it.uid : undefined,
           productId: it.productId || undefined,
           name: it.name,
           model: it.model,
           spec: it.spec,
-          quantity: Number(it.quantity) || 1,
+          quantity: it.quantity,
           unit: it.unit,
           unitPrice: Number(it.unitPrice) || 0,
           discount: Number(it.discount) || 0,
@@ -313,7 +332,7 @@ export default function QuotationForm() {
         taxRate: rate,
       }
       if (isEdit && id) {
-        await updateQuoteApi(id, payload)
+        await updateQuoteApi(id, { ...payload, expectedUpdatedAt: form.updatedAt })
       } else {
         await createQuoteApi(payload)
       }
@@ -336,10 +355,13 @@ export default function QuotationForm() {
         </button>
         <h1 className="text-xl font-bold text-gray-900">{isEdit ? `编辑报价单 ${form.code}` : '新建报价单'}</h1>
         <div className="ml-auto flex gap-2">
+          {!isExportRoute && id && contractSourceId === id && (
+            <ContractDraftEntry quoteId={id} className="btn-secondary text-sm" />
+          )}
           <button onClick={() => setShowFieldCfg(true)} className="btn-secondary text-sm inline-flex items-center gap-1.5">
             <Settings size={15} /> 字段配置
           </button>
-          <button onClick={() => setShowPreview(true)} className="btn-secondary text-sm inline-flex items-center gap-1.5">
+          <button onClick={() => { if (quantitiesValid()) setShowPreview(true) }} className="btn-secondary text-sm inline-flex items-center gap-1.5">
             <FileText size={15} /> 预览
           </button>
           <button onClick={handleSave} disabled={saving} className="btn-primary text-sm inline-flex items-center gap-1.5">
@@ -356,7 +378,7 @@ export default function QuotationForm() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">报价单号</label>
-              <input value={form.code} disabled className="input text-sm bg-gray-50" />
+              <input value={form.code} placeholder={isEdit ? '—' : '保存后生成'} disabled className="input text-sm bg-gray-50" />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">报价有效期（天） *</label>
@@ -473,7 +495,7 @@ export default function QuotationForm() {
 
               <div>
                 <label className="block text-[11px] text-gray-500 mb-0.5">
-                  Description &amp; Specification（选 HOLANG 产品后自动带入规格，可自由删改；自定义行手填）
+                  Description &amp; Specification（{it.isCustom ? '自定义行手填' : '目录产品自动带入；手改型号和规格仅用于本次预览，重开时读取当前产品资料'}）
                 </label>
                 <textarea value={it.spec} onChange={e => updateItem(it.uid, 'spec', e.target.value)} className="input text-sm leading-relaxed font-mono" rows={6} placeholder={"型　号：\n氮气流量：\n氮气纯度：\n出口压力：\n…"} />
                 {it.spec && (
@@ -484,7 +506,7 @@ export default function QuotationForm() {
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 <div>
                   <label className="block text-[11px] text-gray-500 mb-0.5">数量</label>
-                  <input type="number" min={0} value={it.quantity} onChange={e => updateItem(it.uid, 'quantity', parseFloat(e.target.value) || 0)} className="input text-sm" />
+                  <input type="number" min={1} step={1} required value={it.quantity} onChange={e => updateItem(it.uid, 'quantity', e.target.value === '' ? '' : e.target.valueAsNumber)} className="input text-sm" />
                 </div>
                 <div>
                   <label className="block text-[11px] text-gray-500 mb-0.5">单位</label>
@@ -493,6 +515,7 @@ export default function QuotationForm() {
                 <div>
                   <label className="block text-[11px] text-gray-500 mb-0.5">单价</label>
                   <input type="number" min={0} value={it.unitPrice} onChange={e => updateItem(it.uid, 'unitPrice', parseFloat(e.target.value) || 0)} className="input text-sm" />
+                  {!isEdit && !it.isCustom && <span className="text-[11px] text-gray-500">保存时核对目录价，单价不一致不会生成草稿。</span>}
                 </div>
                 <div>
                   <label className="block text-[11px] text-gray-500 mb-0.5">折扣(%)</label>
@@ -528,7 +551,7 @@ export default function QuotationForm() {
             <input type="number" value={form.discount} onChange={e => update('discount', parseFloat(e.target.value) || 0)} className="input text-sm" />
           </div>
           <div className="space-y-1">
-            {isTaxFree ? (
+            {isExportRoute ? (
               <div className="text-right">
                 <span className="text-xs text-gray-500">未税金额：</span>
                 <span className="text-lg font-bold text-brand-600">¥{totalUntaxed.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
@@ -652,6 +675,7 @@ export default function QuotationForm() {
           totalUntaxed={totalUntaxed}
           totalTaxed={totalTaxed}
           rate={rate}
+          headerDiscount={form.discount}
           totalSets={totalSets}
           commercialTerms={form.commercialTerms}
           remarks={form.remarks}
@@ -678,6 +702,7 @@ function QuotePreview(props: {
   totalTaxed: number
   totalSets: number
   rate: number
+  headerDiscount: number
   commercialTerms: string
   remarks: string
   customFields?: { label: string; value: string }[]
@@ -706,7 +731,7 @@ function QuotePreview(props: {
         <style>{`@page{size:A4;margin:12mm;}@media print{.no-print{display:none!important;}}`}</style>
         {/* 顶部栏 */}
         <div className="no-print flex items-center justify-between px-5 py-2.5 border-b bg-gray-50">
-          <span className="text-sm font-semibold text-gray-700">报价单预览（客户视角）</span>
+          <span className="text-sm font-semibold text-gray-700">报价单预览（{props.code ? '客户视角' : '尚未保存，目录价待核对'}）</span>
           <button onClick={props.onClose} className="text-gray-500 hover:text-gray-700 text-xs">关闭</button>
         </div>
 
@@ -802,7 +827,7 @@ function QuotePreview(props: {
               {props.items.map((it, i) => {
                 const qty = Number(it.quantity) || 0
                 const price = Number(it.unitPrice) || 0
-                const total = price * qty
+                const total = lineAmount(it)
                 const hasPrice = price > 0
                 return (
                   <tr key={it.uid} className="align-top">
@@ -819,6 +844,7 @@ function QuotePreview(props: {
                     <td className="border border-black p-1.5 text-center">{qty}</td>
                     <td className="border border-black p-1.5 text-right tabular-nums">
                       {hasPrice ? fmt(price) : '-'}
+                      {!it.isCustom && it.discount > 0 && <div className="text-[10px] text-gray-600">行优惠 {it.discount}%</div>}
                     </td>
                     <td className="border border-black p-1.5 text-right tabular-nums font-semibold">
                       {hasPrice ? fmt(total) : '-'}
@@ -838,12 +864,19 @@ function QuotePreview(props: {
                   合计：<span className="float-right tabular-nums">{props.totalSets}</span>
                 </td>
                 <td className="border border-black p-1.5 text-left whitespace-nowrap w-28">
-                  总&nbsp;&nbsp;价
+                  {props.isExport ? '未税总价' : `含税总价（${props.rate}%）`}
+                  {props.headerDiscount > 0 && <div className="text-[10px] text-gray-600">整单优惠 {props.headerDiscount}%</div>}
                 </td>
                 <td className="border border-black p-1.5 text-right font-bold w-28 tabular-nums">
                   {fmt(finalTotal)}
                 </td>
               </tr>
+              {!props.isExport && (
+                <tr>
+                  <td colSpan={4} className="border border-black p-1.5 text-right">未税总价</td>
+                  <td className="border border-black p-1.5 text-right tabular-nums">{fmt(props.totalUntaxed)}</td>
+                </tr>
+              )}
               <tr>
                 <td className="border border-black p-1.5" colSpan={2}></td>
                 <td className="border border-black p-1.5 text-left whitespace-nowrap w-20">

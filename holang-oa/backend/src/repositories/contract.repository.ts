@@ -4,6 +4,8 @@
 // 内销商务合同承载：salesType=INTERNAL；外销走 Pi 表（见 pi.repository）。
 // ============================================================
 import { prisma } from '../config/database';
+import { ContractStatus } from '../constants/enums';
+import { createAuditLog } from './audit-log.repository';
 
 export interface CreateContractInput {
   contractNumber: string;
@@ -115,14 +117,25 @@ export async function updateContractStatus(id: string, status: string) {
 }
 
 /** 确认合同（签署）：置 CONFIRMED + signedAt（闭环校验：CONFIRMED 后才可建订单） */
-export async function confirmContract(id: string) {
-  return prisma.contract.update({
-    where: { id },
-    data: { status: 'CONFIRMED', signedAt: new Date() },
-    include: {
-      customer: { select: { id: true, companyName: true } },
-      creator: { select: { id: true, name: true } },
-    },
+export async function confirmContract(id: string, salesType: string | null, actor: { userId: string; traceId?: string | null }) {
+  return prisma.$transaction(async tx => {
+    const signedAt = new Date();
+    const changed = await tx.contract.updateMany({
+      where: { id, salesType, status: ContractStatus.DRAFT, signedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: signedAt } }] },
+      data: { status: ContractStatus.CONFIRMED, signedAt },
+    });
+    if (changed.count === 0) return null;
+    await createAuditLog({
+      userId: actor.userId, action: 'WRITE', entity: 'contracts', entityId: id, salesType,
+      result: 'SUCCESS', detail: { op: 'confirm' }, traceId: actor.traceId,
+    }, tx);
+    return tx.contract.findUniqueOrThrow({
+      where: { id },
+      include: {
+        customer: { select: { id: true, companyName: true } },
+        creator: { select: { id: true, name: true } },
+      },
+    });
   });
 }
 
@@ -130,9 +143,7 @@ export async function updateContractFields(
   id: string,
   data: {
     amount?: number;
-    signedAt?: Date | null;
     expiresAt?: Date | null;
-    status?: string;
     filePath?: string | null;
     notes?: string | null;
     orderRef?: string | null;
@@ -142,9 +153,7 @@ export async function updateContractFields(
     where: { id },
     data: {
       ...(data.amount !== undefined && { amount: data.amount }),
-      ...(data.signedAt !== undefined && { signedAt: data.signedAt }),
       ...(data.expiresAt !== undefined && { expiresAt: data.expiresAt }),
-      ...(data.status !== undefined && { status: data.status }),
       ...(data.filePath !== undefined && { filePath: data.filePath }),
       ...(data.notes !== undefined && { notes: data.notes }),
       ...(data.orderRef !== undefined && { orderRef: data.orderRef }),

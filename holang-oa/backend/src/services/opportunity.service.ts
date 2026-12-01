@@ -87,9 +87,9 @@ export async function createOpportunity(input: CreateOpportunityInput, ctx: Serv
 }
 
 /** 商机列表（服务端域过滤） */
-export async function listOpportunities(filter: oppRepo.OpportunityFilter, ctx: ServiceContext) {
+export async function listOpportunities(filter: oppRepo.OpportunityFilter, ctx: ServiceContext, view: 'all' | 'mine' = 'all') {
   const salesType = ctx.scope === 'ALL' ? filter.salesType : ctx.scope;
-  return oppRepo.findOpportunities({ ...filter, salesType });
+  return oppRepo.findOpportunities({ ...filter, salesType, mineForUserId: view === 'mine' ? ctx.userId : undefined });
 }
 
 /** 商机详情（域强制） */

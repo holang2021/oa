@@ -4,8 +4,27 @@ import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { currentScope } from '../middleware/salesType';
 import { assertOrderConfirmed } from '../services/deal-flow.service';
+import { orderPiCurrencies } from '../services/order-pi-currency';
 
 const prisma = new PrismaClient();
+
+const paymentOrderSelect = { id: true, orderCode: true, businessLine: true, piId: true, salesType: true, customerId: true } as const;
+
+async function withPiCurrency<T extends { salesType: string | null; customerId: string; order: {
+  id: string; orderCode: string | null; businessLine: string; piId: string | null; salesType: string | null; customerId: string
+} | null }>(payments: T[]) {
+  const orders = payments.flatMap(payment =>
+    payment.salesType === 'EXTERNAL' && payment.order?.customerId === payment.customerId ? [payment.order] : []
+  );
+  const currencies = await orderPiCurrencies(prisma, orders);
+  return payments.map(payment => {
+    const order = payment.order;
+    return {
+      ...payment, order: order ? { id: order.id, orderCode: order.orderCode, businessLine: order.businessLine } : null,
+      piCurrency: payment.salesType === 'EXTERNAL' && order?.customerId === payment.customerId ? currencies.get(order.id) ?? null : null,
+    };
+  });
+}
 
 /**
  * Get all payments with pagination, search and businessLine filter
@@ -64,7 +83,7 @@ export const getPayments = async (req: AuthRequest, res: Response, next: NextFun
       where,
       include: {
         customer: { select: { id: true, companyName: true, businessLine: true } },
-        order: { select: { id: true, orderCode: true, businessLine: true } },
+        order: { select: paymentOrderSelect },
       },
       orderBy: { createdAt: 'desc' },
       skip,
@@ -75,7 +94,7 @@ export const getPayments = async (req: AuthRequest, res: Response, next: NextFun
       code: 0,
       message: '获取成功',
       data: {
-        list: payments,
+        list: await withPiCurrency(payments),
         pagination: {
           page: pageNum,
           pageSize: pageSizeNum,
@@ -100,7 +119,7 @@ export const getPaymentById = async (req: AuthRequest, res: Response, next: Next
       where: { id },
       include: {
         customer: { select: { id: true, companyName: true, businessLine: true } },
-        order: { select: { id: true, orderCode: true, businessLine: true } },
+        order: { select: paymentOrderSelect },
       },
     });
 
@@ -108,7 +127,7 @@ export const getPaymentById = async (req: AuthRequest, res: Response, next: Next
       return res.status(404).json({ code: 404, message: '回款记录不存在', data: null });
     }
 
-    res.json({ code: 0, message: '获取成功', data: payment });
+    res.json({ code: 0, message: '获取成功', data: (await withPiCurrency([payment]))[0] });
   } catch (error) {
     next(error);
   }
@@ -164,15 +183,26 @@ export const createPayment = async (req: AuthRequest, res: Response, next: NextF
     }
     const _order = await prisma.order.findUnique({ where: { id: body.orderId } });
     assertOrderConfirmed(_order);
+    const orderSalesType = _order.salesType;
+    if (orderSalesType !== 'INTERNAL' && orderSalesType !== 'EXTERNAL') {
+      throw new AppError('关联订单未明确内销或外销，不能登记回款', 409);
+    }
 
     // 域隔离：非全域调用者只能登记本域订单回款（复用 enforceSalesTypeScope 注入的 req.scope）
     const callerScope = currentScope(req);
-    if (callerScope !== 'ALL' && _order.salesType && _order.salesType !== callerScope) {
+    if (callerScope !== 'ALL' && orderSalesType !== callerScope) {
       throw new AppError('无权为该销售域的订单登记回款', 403);
     }
     // 归属一致性：回款客户须与订单客户一致
     if (_order.customerId && body.customerId && _order.customerId !== body.customerId) {
       throw new AppError('回款客户与订单客户不一致', 400);
+    }
+    if (orderSalesType === 'EXTERNAL') {
+      const currency = (await orderPiCurrencies(prisma, [_order])).get(_order.id);
+      if (!currency) throw new AppError('无法核实订单 PI 原币，不能登记外销回款', 409);
+      if (body.currency !== undefined && body.currency !== currency) {
+        throw new AppError('仅支持按订单 PI 原币登记，请核对币种', 409);
+      }
     }
 
     // 防重复：同订单 + 同金额 + 同日（按 createdAt 自然日）已存在回款则拒绝
@@ -191,7 +221,7 @@ export const createPayment = async (req: AuthRequest, res: Response, next: NextF
     }
 
     const payment = await prisma.payment.create({
-      data,
+      data: { ...data, salesType: orderSalesType },
       include: {
         customer: { select: { id: true, companyName: true } },
         order: { select: { id: true, orderCode: true } },
@@ -209,6 +239,22 @@ export const updatePayment = async (req: AuthRequest, res: Response, next: NextF
     const existing = await prisma.payment.findUnique({ where: { id } });
     if (!existing) return res.status(404).json({ code: 404, message: '回款记录不存在', data: null });
     const data = buildPaymentData(req.body || {}, true);
+    const moneyChanged = (data.orderId !== undefined && data.orderId !== existing.orderId)
+      || (data.amount !== undefined && data.amount !== existing.amount)
+      || (data.status !== undefined && data.status !== existing.status);
+    if (existing.salesType === 'EXTERNAL' && (moneyChanged || req.body?.currency !== undefined)) {
+      const targetId = data.orderId === undefined ? existing.orderId : data.orderId;
+      if (!existing.orderId || !targetId) throw new AppError('订单 PI 原币待核，不能修改回款金额、订单或状态', 409);
+      const orders = await prisma.order.findMany({
+        where: { id: { in: [existing.orderId, targetId] }, customerId: existing.customerId },
+        select: { id: true, customerId: true, piId: true, salesType: true },
+      });
+      const currencies = await orderPiCurrencies(prisma, orders);
+      const currency = currencies.get(existing.orderId);
+      if (!currency || currency !== currencies.get(targetId) || (req.body?.currency !== undefined && req.body.currency !== currency)) {
+        throw new AppError('仅支持按同一客户的相同 PI 原币修改回款', 409);
+      }
+    }
     const payment = await prisma.payment.update({
       where: { id },
       data,

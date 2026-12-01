@@ -26,6 +26,7 @@ export interface Opportunity {
 }
 
 export interface OpportunityQuery {
+  view?: 'mine'
   page?: number
   pageSize?: number
   search?: string
@@ -36,6 +37,7 @@ export interface OpportunityQuery {
 
 export async function getOpportunities(params: OpportunityQuery = {}): Promise<{ list: Opportunity[]; pagination: PaginatedData<Opportunity>['pagination'] }> {
   const res = await api.get<PaginatedData<Opportunity>>('/opportunities', {
+    view: params.view,
     page: params.page || 1,
     pageSize: params.pageSize || 50,
     search: params.search,

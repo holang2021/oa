@@ -4,10 +4,12 @@ import { ArrowLeft, Save } from 'lucide-react'
 import { getCustomerById, getCustomers } from '../services/customerService'
 import { getProducts, type Product } from '../services/productService'
 import { getOpportunityById } from '../services/opportunityService'
+import { useAuth } from '../contexts/AuthContext'
 import api from '../services/api'
 
 export default function OpportunityForm() {
   const { id } = useParams()
+  const { user } = useAuth()
   const nav = useNavigate()
   const location = useLocation()
   const [searchParams] = useSearchParams()
@@ -19,6 +21,7 @@ export default function OpportunityForm() {
   const safeReturnTo = returnTo.startsWith(`${basePath}/`) ? returnTo : `${basePath}/opportunities`
   const [customerList, setCustomerList] = useState<{ id: string; name: string; code: string }[]>([])
   const [productList, setProductList] = useState<Product[]>([])
+  const [saving, setSaving] = useState(false)
 
   const [form, setForm] = useState({
     id: '',
@@ -27,7 +30,7 @@ export default function OpportunityForm() {
     stage: '初步接洽',
     amount: 0,
     expectedCloseDate: '',
-    salesPerson: '刘世光',
+    salesPerson: '',
     probability: 50,
     products: [] as string[],
     code: '',
@@ -79,7 +82,8 @@ export default function OpportunityForm() {
         setForm(f => ({
           ...f,
           id: opp.id,
-          code: opp.code || f.code,
+          code: opp.code || '',
+          salesPerson: opp.salesOwner?.name || '',
           customerId: opp.customerId || f.customerId,
           name: opp.name || '',
           stage: stageLabel,
@@ -93,9 +97,7 @@ export default function OpportunityForm() {
         }))
       }).catch(() => {})
     } else {
-      const now = new Date()
-      const code = `SJ${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}001`
-      setForm(f => ({ ...f, code, customerId: prefilledCustomerId || f.customerId }))
+      setForm(f => ({ ...f, customerId: prefilledCustomerId || f.customerId }))
     }
   }, [id, prefilledCustomerId])
 
@@ -112,6 +114,8 @@ export default function OpportunityForm() {
     if (!form.expectedCloseDate) { alert('请填写预计成交日期'); return }
     if (!form.amount || form.amount <= 0) { alert('请填写预计成交金额'); return }
 
+    if (saving) return
+    setSaving(true)
     try {
       // Opportunity API: POST /opportunities
       const payload: any = {
@@ -131,17 +135,21 @@ export default function OpportunityForm() {
           '输单': 'LOST',
         } as Record<string, string>)[form.stage] || form.stage,
         description: form.remark.trim(),
-        competitorInfo: form.competitorInfo.trim() || undefined,
+        competitorInfo: form.competitorInfo.trim() || (isEdit ? '' : undefined),
         customerContactId: form.customerContactId || undefined,
       }
-      if (isEdit && id) {
-        await api.put('/opportunities/' + id, payload)
-      } else {
-        await api.post('/opportunities', payload)
+      const result = isEdit && id
+        ? await api.put<{ id: string }>('/opportunities/' + id, payload)
+        : await api.post<{ id: string }>('/opportunities', payload)
+      if (result.code !== 0 || typeof result.data?.id !== 'string' || !result.data.id.trim()) {
+        alert(result.code >= 400 && result.code < 500 ? '保存失败：' + result.message : '未确认商机是否保存，请先在客户商机列表核对，避免重复提交。')
+        return
       }
       nav(safeReturnTo)
-    } catch (err: any) {
-      alert('保存失败: ' + (err?.message || '未知错误'))
+    } catch {
+      alert('未确认商机是否保存，请先在客户商机列表核对，避免重复提交。')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -163,8 +171,8 @@ export default function OpportunityForm() {
         <h3 className="text-sm font-semibold text-gray-700">基本信息</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">商机编号</label>
-            <input type="text" value={form.code} disabled className="input text-sm bg-gray-50" />
+            <label className="block text-xs font-medium text-gray-500 mb-1">{isEdit && !form.code ? '商机记录 ID' : '商机编号'}</label>
+            <input type="text" value={isEdit && form.id === id ? form.code || form.id : ''} placeholder={isEdit ? '' : '保存后可查看'} disabled className="input text-sm bg-gray-50" />
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">商机名称 <span className="text-red-500">*</span></label>
@@ -187,7 +195,7 @@ export default function OpportunityForm() {
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">负责人</label>
-            <input type="text" value={form.salesPerson} onChange={e => update('salesPerson', e.target.value)} className="input text-sm" />
+            <input type="text" value={isEdit ? (form.id === id ? form.salesPerson : '') : user?.name || ''} placeholder="—" readOnly className="input text-sm bg-gray-50" />
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">协作人</label>
@@ -227,7 +235,7 @@ export default function OpportunityForm() {
             </div>
           )}
           <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">下次跟进时间 <span className="text-red-500">*</span></label>
+            <label className="block text-xs font-medium text-gray-500 mb-1">预计成交日期 <span className="text-red-500">*</span></label>
             <input type="date" value={form.expectedCloseDate} onChange={e => update('expectedCloseDate', e.target.value)} className="input text-sm" />
           </div>
           <div>
@@ -244,7 +252,7 @@ export default function OpportunityForm() {
         <h3 className="text-sm font-semibold text-gray-700">金额信息</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">预计成交金额（万元）<span className="text-red-500">*</span></label>
+            <label className="block text-xs font-medium text-gray-500 mb-1">预计成交金额（未税，万元，仅预测）<span className="text-red-500">*</span></label>
             <input
               type="number"
               value={form.amount || ''}
@@ -324,7 +332,7 @@ export default function OpportunityForm() {
       {/* Actions */}
       <div className="flex justify-end gap-3">
         <button onClick={goBack} className="btn-ghost">取消</button>
-        <button onClick={handleSubmit} className="btn-primary flex items-center gap-2">
+        <button onClick={handleSubmit} disabled={saving} className="btn-primary flex items-center gap-2">
           <Save size={16} /> {isEdit ? '保存修改' : '创建商机'}
         </button>
       </div>

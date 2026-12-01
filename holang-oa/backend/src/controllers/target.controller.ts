@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { PrismaClient } from '@prisma/client';
 import { TargetPeriod } from '../constants/enums';
 import { z } from 'zod';
+import { confirmationMonth, confirmedSalesForUser } from '../services/confirmed-sales.service';
 import { AuthRequest } from '../middleware/auth';
 import { isSalesOnlyRole, resolveRole } from '../constants/roles';
 
@@ -132,9 +133,7 @@ export const getMyCurrentTarget = async (req: AuthRequest, res: Response, next: 
       return res.status(401).json({ code: 401, message: '未认证', data: null });
     }
 
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = now.getMonth() + 1;
+    const { year, month, start, end } = confirmationMonth(new Date());
 
     const target = await prisma.salesTarget.findFirst({
       where: {
@@ -145,19 +144,10 @@ export const getMyCurrentTarget = async (req: AuthRequest, res: Response, next: 
       },
     });
 
-    // Get actual performance
-    const monthStart = new Date(year, month - 1, 1);
-    const monthEnd = new Date(year, month, 0);
-
-    const wonOpportunities = await prisma.opportunity.findMany({
-      where: {
-        salesOwnerId: req.user.id,
-        stage: 'WON',
-        updatedAt: { gte: monthStart, lte: monthEnd },
-      },
-    });
-
-    const actualAmount = wonOpportunities.reduce((sum, o) => sum + o.expectedAmount, 0);
+    const { byCurrency, pendingReview } = await confirmedSalesForUser(req.user.id, start, end, req.user.salesType);
+    const currencies = Object.keys(byCurrency);
+    const currency = currencies.length === 1 ? currencies[0] : req.user.salesType === 'INTERNAL' && !currencies.length ? 'CNY' : null;
+    const actualAmount = currency && !pendingReview ? byCurrency[currency] ?? 0 : null;
 
     res.json({
       code: 0,
@@ -165,7 +155,10 @@ export const getMyCurrentTarget = async (req: AuthRequest, res: Response, next: 
       data: {
         target,
         actualAmount,
-        progress: target ? (actualAmount / target.targetAmount) * 100 : 0,
+        currency, actualByCurrency: byCurrency, bonusBaseByCurrency: byCurrency, pendingReview,
+        basis: 'CONFIRMED_ORDER_NET', coverage: 'RECORDED_CONFIRMATIONS_ONLY',
+        progress: target && target.targetAmount > 0 && req.user.salesType === 'INTERNAL' && currency === 'CNY' && actualAmount !== null
+          ? actualAmount / target.targetAmount * 100 : null,
       },
     });
   } catch (error) {

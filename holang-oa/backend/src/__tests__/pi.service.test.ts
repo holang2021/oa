@@ -89,15 +89,14 @@ describe('D2 单元：外销 PI 生成骨架', () => {
     expect((err as AppError).statusCode).toBe(409);
   });
 
-  it('缺少 quoteRef => 400 明确错误', async () => {
-    let err: unknown;
-    try {
-      await piService.createPi({ customerId: externalCustId }, ctx('EXTERNAL'));
-    } catch (e) {
-      err = e;
-    }
-    expect(err).toBeInstanceOf(AppError);
-    expect((err as AppError).statusCode).toBe(400);
+  it('未关联报价 => 使用传入金额建立外销 PI 草稿', async () => {
+    const pi = await piService.createPi({ customerId: externalCustId, amount: 1250 }, ctx('EXTERNAL'));
+    expect(pi).toMatchObject({ customerId: externalCustId, status: 'DRAFT', quoteRef: null, amount: 1250 });
+  });
+
+  it('指定的报价不存在 => 404', async () => {
+    await expect(piService.createPi({ customerId: externalCustId, quoteRef: 'ut-missing-quote' }, ctx('EXTERNAL')))
+      .rejects.toMatchObject({ statusCode: 404 });
   });
 });
 

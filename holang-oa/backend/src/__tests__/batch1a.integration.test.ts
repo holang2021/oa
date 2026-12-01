@@ -79,6 +79,83 @@ describe('批次1-A 集成：客户等级 A/B/C 频次', () => {
   });
 });
 
+describe('CR-03 客户与代理商搜索', () => {
+  it('同词命中公司或联系人，伙伴仅返回代理商，客户编号支持片段', async () => {
+    const keyword = `${MARK}_名单`;
+    const shared = { salesType: 'INTERNAL', salesOwnerId: seeds.internal.id };
+    const end = await prisma.customer.create({ data: { ...shared, companyName: `${keyword}_终端`,
+      customerCode: `SIM-CR03-${seeds.internal.id}`, customerType: 'END' } });
+    const agent = await prisma.customer.create({ data: { ...shared, companyName: `${MARK}_代理商`,
+      customerType: 'AGENT', contacts: { create: { name: `${keyword}_联系人` } } } });
+    const customerQuery = (search: string) => request(app).get('/api/v1/customers').query({ search }).set(auth('internal'));
+    const customers = await customerQuery(keyword);
+    expect(customers.status).toBe(200);
+    expect(customers.body.data.list.map((row: { id: string }) => row.id).sort()).toEqual([end.id, agent.id].sort());
+    const partners = await request(app).get('/api/v1/partners').query({ q: keyword }).set(auth('internal'));
+    expect(partners.status).toBe(200);
+    expect(partners.body.data.list.map((row: { id: string }) => row.id)).toEqual([agent.id]);
+    expect(partners.body.data.pagination.total).toBe(1);
+    const byCode = await customerQuery('  CR03-  ');
+    expect(byCode.status).toBe(200);
+    expect(byCode.body.data.list.map((row: { id: string }) => row.id)).toEqual([end.id]);
+    expect(byCode.body.data.pagination.total).toBe(1);
+  });
+
+  it('超过 999 个客户时按完整名单计数、分页和筛选国家与业务线', async () => {
+    const prefix = `${MARK}_长名单`;
+    const stem = `sim-list-${seeds.internal.id}-`;
+    const makeRow = (index: number) => {
+      const key = String(index).padStart(4, '0');
+      return {
+        id: stem + key, customerCode: stem + key, companyName: prefix + key,
+        salesOwnerId: seeds.internal.id, salesType: 'INTERNAL',
+        country: index >= 1000 ? '模拟尾国' : '模拟常国',
+        businessLine: index === 1001 ? 'RETAIL' : 'INDUSTRIAL', createdAt: new Date('2020-01-01T00:00:00Z'),
+      };
+    };
+    await prisma.customer.createMany({ data: Array.from({ length: 1001 }, (_, index) => makeRow(1001 - index)) });
+    await prisma.customer.create({ data: { companyName: prefix + '_对照', country: '模拟对照国',
+      salesType: 'EXTERNAL', salesOwnerId: seeds.external.id } });
+    const read = async (query: Record<string, string | number> = {}) => {
+      const res = await request(app).get('/api/v1/customers').query({
+        search: prefix, pageSize: 20, includeCountries: 'true', ...query,
+      }).set(auth('internal'));
+      expect(res.status).toBe(200);
+      return res.body.data;
+    };
+    const first = await read();
+    expect(first.list).toHaveLength(20);
+    expect(first.list[0].id).toBe(stem + '0001');
+    expect(first.pagination).toMatchObject({ total: 1001, totalPages: 51, page: 1 });
+    expect(first.countries.sort()).toEqual(['模拟尾国', '模拟常国'].sort());
+    const last = await read({ page: 51 });
+    expect(last.list.map((row: { id: string }) => row.id)).toEqual([stem + '1001']);
+    const filtered = await read({ country: '模拟尾国', businessLine: 'RETAIL' });
+    expect(filtered.pagination.total).toBe(1);
+    expect(filtered.list[0].id).toBe(last.list[0].id);
+    const byCode = await read({ search: stem + '1001' });
+    expect(byCode.pagination.total).toBe(1);
+    expect(byCode.list[0].id).toBe(last.list[0].id);
+  });
+
+  it('同一更新时间的代理商分页不重不漏', async () => {
+    const prefix = `${MARK}_代理分页`;
+    const ids = ['a', 'b', 'c'].map(suffix => `${seeds.internal.id}-${suffix}`);
+    await prisma.customer.createMany({ data: [...ids].reverse().map(id => ({
+      id, companyName: `${prefix}_${id}`, customerType: 'AGENT',
+      salesOwnerId: seeds.internal.id, updatedAt: new Date('2020-01-01T00:00:00Z'),
+    })) });
+    const readPage = async (page: number) => {
+      const res = await request(app).get('/api/v1/partners').query({ q: prefix, page, pageSize: 2 }).set(auth('internal'));
+      expect(res.status).toBe(200);
+      expect(res.body.data.pagination).toMatchObject({ total: 3, totalPages: 2, page });
+      return res.body.data.list.map((row: { id: string }) => row.id);
+    };
+    expect(await readPage(1)).toEqual(ids.slice(0, 2));
+    expect(await readPage(2)).toEqual(ids.slice(2));
+  });
+});
+
 describe('批次1-A 集成：公海服务端域隔离', () => {
   it('内销销售列公海 => 仅 INTERNAL', async () => {
     const res = await request(app).get(`/api/v1/customers/pool?search=${encodeURIComponent(MARK)}`).set(auth('internal'));

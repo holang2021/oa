@@ -13,7 +13,7 @@
 // 铁律:前端不暴露删除(后端 DELETE 仅 ADMIN);提交人不能自审(后端强制)。
 // ============================================================
 
-import { useState, useEffect, useCallback, type ReactNode } from 'react'
+import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { Plus, Search, X, Save, Check, XCircle, ShieldQuestion, AlertTriangle } from 'lucide-react'
 import { api } from '../services/api'
 
@@ -54,6 +54,8 @@ interface PartnerRow {
 
 interface UserOption { id: string; name: string | null; role?: string }
 
+const pageSize = 20
+
 function fmt(iso: string | null): string {
   if (!iso) return '-'
   try { return new Date(iso).toLocaleDateString('zh-CN') } catch { return iso }
@@ -62,7 +64,10 @@ function fmt(iso: string | null): string {
 export default function Partners() {
   const [list, setList] = useState<PartnerRow[]>([])
   const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const totalPages = Math.max(1, Math.ceil(total / pageSize))
   const [loading, setLoading] = useState(true)
+  const latestRequest = useRef(0)
   const [q, setQ] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [statusTab, setStatusTab] = useState('')
@@ -79,29 +84,42 @@ export default function Partners() {
   const emptyDesc = hasActiveFilter ? '可换公司名、联系人、邮箱或清空状态筛选后再看。' : '新增代理商后会先进入主管审批，通过后成为正式档案。'
 
   const clearFilters = () => {
+    setPage(1)
     setQ('')
     setSearchQuery('')
     setStatusTab('')
   }
 
   const load = useCallback(async () => {
+    const requestId = ++latestRequest.current
     setLoading(true)
-    const params: string[] = []
+    const params = [`page=${page}`, `pageSize=${pageSize}`]
     if (searchQuery.trim()) params.push(`q=${encodeURIComponent(searchQuery.trim())}`)
     if (statusTab) params.push(`status=${statusTab}`)
-    const res = await api.get(`/partners${params.length ? '?' + params.join('&') : ''}`)
+    const res = await api.get(`/partners?${params.join('&')}`)
+    if (requestId !== latestRequest.current) return
     if (res.code === 0) {
+      const count = res.data?.pagination?.total || 0
+      const lastPage = Math.max(1, Math.ceil(count / pageSize))
+      if (page > lastPage) {
+        setPage(lastPage)
+        return
+      }
       setList(res.data?.list || [])
-      setTotal(res.data?.pagination?.total || 0)
+      setTotal(count)
     }
     setLoading(false)
-  }, [searchQuery, statusTab])
+  }, [searchQuery, statusTab, page])
 
-  useEffect(() => { load() }, [load])
   useEffect(() => {
-    const timer = window.setTimeout(() => setSearchQuery(q), 300)
+    load()
+    return () => { latestRequest.current++ }
+  }, [load])
+  useEffect(() => {
+    if (q === searchQuery) return
+    const timer = window.setTimeout(() => { setSearchQuery(q); setPage(1) }, 300)
     return () => window.clearTimeout(timer)
-  }, [q])
+  }, [q, searchQuery])
 
   return (
     <div className="p-6">
@@ -143,7 +161,7 @@ export default function Partners() {
           ].map((tb) => (
             <button
               key={tb.k}
-              onClick={() => setStatusTab(tb.k)}
+              onClick={() => { setStatusTab(tb.k); setPage(1) }}
               className={`h-9 px-3 rounded-md whitespace-nowrap transition-colors ${statusTab === tb.k ? 'bg-brand-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
             >{tb.label}</button>
           ))}
@@ -231,6 +249,14 @@ export default function Partners() {
           </tbody>
         </table>
       </div>
+
+      {totalPages > 1 && (
+        <nav aria-label="代理商分页" className="mt-3 flex items-center justify-end gap-3 text-sm">
+          <button type="button" className="btn-secondary" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}>上一页</button>
+          <span>第 {page} / {totalPages} 页</span>
+          <button type="button" className="btn-secondary" disabled={loading || page >= totalPages} onClick={() => setPage(page + 1)}>下一页</button>
+        </nav>
+      )}
 
       {(showNew || editing) && (
         <PartnerFormModal

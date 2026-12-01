@@ -175,6 +175,9 @@ export interface CustomerQuery {
   status?: string
   industry?: string
   salesOwnerId?: string
+  country?: string
+  businessLine?: string
+  includeCountries?: boolean
   salesType?: string
   sortBy?: string
   sortOrder?: string
@@ -218,24 +221,29 @@ export interface CustomerAiSearchResult {
 
 // 获取客户列表
 export async function getCustomers(params: CustomerQuery = {}) {
-  const res = await api.get<PaginatedData<CustomerRaw>>('/customers', {
+  const res = await api.get<PaginatedData<CustomerRaw> & { countries?: string[] }>('/customers', {
     page: params.page || 1,
     pageSize: params.pageSize || 50,
     search: params.search,
     status: params.status,
     industry: params.industry,
     salesOwnerId: params.salesOwnerId,
+    country: params.country,
+    businessLine: params.businessLine,
+    includeCountries: params.includeCountries,
     salesType: params.salesType,
     sortBy: params.sortBy || 'createdAt',
     sortOrder: params.sortOrder || 'desc',
   })
   if (res.code === 0 && res.data) {
     return {
+      ok: true,
       list: res.data.list.map(mapCustomer),
       pagination: res.data.pagination,
+      countries: res.data.countries ?? [],
     }
   }
-  return { list: [], pagination: { page: 1, pageSize: 50, total: 0, totalPages: 0 } }
+  return { ok: false, list: [], pagination: { page: 1, pageSize: params.pageSize || 50, total: 0, totalPages: 0 }, countries: [] }
 }
 
 // 获取单个客户

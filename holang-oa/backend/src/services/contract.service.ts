@@ -10,7 +10,7 @@ import * as custRepo from '../repositories/customer.repository';
 import { createAuditLog } from '../repositories/audit-log.repository';
 import { AppError } from '../middleware/errorHandler';
 import type { ServiceContext } from './types';
-import { QuoteStatus } from '../constants/enums';
+import { ContractStatus, QuoteStatus } from '../constants/enums';
 
 export interface CreateContractInput {
   contractNumber?: string;
@@ -54,6 +54,12 @@ export async function createContract(input: CreateContractInput, ctx: ServiceCon
   if ((quote.salesType ?? '').toUpperCase() !== 'INTERNAL') {
     throw new AppError('关联的报价单非内销报价，不能创建内销商务合同', 400);
   }
+  if (quote.customerId !== cust.id) {
+    throw new AppError('关联报价单与合同的客户不一致', 400);
+  }
+  if ((input.status !== undefined && input.status !== ContractStatus.DRAFT) || input.signedAt != null) {
+    throw new AppError('新建合同只能保存为未签署的草稿', 409);
+  }
 
   const contractNumber = input.contractNumber ?? (await contractRepo.nextContractNumber());
   const existing = await contractRepo.findContractByNumber(contractNumber);
@@ -68,9 +74,9 @@ export async function createContract(input: CreateContractInput, ctx: ServiceCon
     opportunityRef: input.opportunityRef ?? null,
     piRef: input.piRef ?? null,
     contractType: 'COMMERCIAL',
-    signedAt: input.signedAt ? new Date(input.signedAt) : null,
+    signedAt: null,
     expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
-    status: input.status ?? 'DRAFT',
+    status: ContractStatus.DRAFT,
     filePath: input.filePath ?? null,
     notes: input.notes ?? null,
     createdById: ctx.userId,
@@ -96,21 +102,17 @@ export async function confirmContract(id: string, ctx: ServiceContext) {
   if (ctx.scope !== 'ALL' && (existing.salesType ?? '').toUpperCase() !== ctx.scope) {
     throw new AppError('无权操作该合同', 403);
   }
-  if (existing.status === 'CONFIRMED') {
+  if (existing.status === ContractStatus.CONFIRMED) {
     return existing; // 幂等
   }
-  const updated = await contractRepo.confirmContract(id);
-  await createAuditLog({
-    userId: ctx.userId,
-    action: 'WRITE',
-    entity: 'contracts',
-    entityId: id,
-    salesType: existing.salesType,
-    result: 'SUCCESS',
-    detail: { op: 'confirm' },
-    traceId: ctx.traceId ?? null,
-  });
-  return updated;
+  if (existing.status !== ContractStatus.DRAFT || existing.signedAt || (existing.expiresAt && existing.expiresAt.getTime() <= Date.now())) {
+    throw new AppError('仅未过期且尚未签署的合同草稿可确认', 409);
+  }
+  const updated = await contractRepo.confirmContract(id, existing.salesType, { userId: ctx.userId, traceId: ctx.traceId });
+  if (updated) return updated;
+  const latest = await getContract(id, ctx);
+  if (latest.status === ContractStatus.CONFIRMED) return latest;
+  throw new AppError('合同已变化或不再满足签署条件，请重新核对', 409);
 }
 
 /** 合同列表（服务端域过滤：非全域仅 INTERNAL） */
@@ -147,11 +149,12 @@ export async function updateContract(
   if (ctx.scope !== 'ALL' && (existing.salesType ?? '').toUpperCase() !== ctx.scope) {
     throw new AppError('无权修改该合同', 403);
   }
+  if ((data.status !== undefined && data.status !== existing.status) || data.signedAt !== undefined) {
+    throw new AppError('普通编辑不能变更合同状态或签署时间；签署请使用合同确认流程', 409);
+  }
   const updated = await contractRepo.updateContractFields(id, {
     amount: data.amount,
-    signedAt: data.signedAt ? new Date(data.signedAt) : null,
-    expiresAt: data.expiresAt ? new Date(data.expiresAt) : null,
-    status: data.status,
+    ...(data.expiresAt !== undefined && { expiresAt: data.expiresAt ? new Date(data.expiresAt) : null }),
     filePath: data.filePath,
     notes: data.notes,
   });

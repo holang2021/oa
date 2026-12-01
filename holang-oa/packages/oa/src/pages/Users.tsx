@@ -9,6 +9,7 @@ import {
   Plus, Pencil, KeyRound, UserX, UserCheck, Search, X, Save, RefreshCw,
 } from 'lucide-react'
 import { api } from '../services/api'
+import ReportingLineEditor from '../components/ReportingLineEditor'
 import { useI18n } from '../i18n/I18nContext'
 import { syncWecomUsers } from '../services/wecomService'
 
@@ -74,6 +75,7 @@ export default function Users() {
   const [search, setSearch] = useState('')
   const [showForm, setShowForm] = useState(false)
   const [editing, setEditing] = useState<UserRow | null>(null)
+  const [reportingTarget, setReportingTarget] = useState<UserRow | null>(null)
   const [resetTarget, setResetTarget] = useState<UserRow | null>(null)
   const [syncing, setSyncing] = useState(false)
 
@@ -231,6 +233,7 @@ export default function Users() {
                   <td className="py-2 text-xs text-gray-400">{fmt(u.lastLoginAt)}</td>
                   <td className="py-2">
                     <div className="flex gap-2">
+                      {isAdmin && u.isActive && <button className="text-brand-600 text-xs" onClick={() => setReportingTarget(u)}>直属上级</button>}
                       {isAdmin && (
                         <button
                           onClick={() => {
@@ -279,6 +282,7 @@ export default function Users() {
         </p>
       )}
 
+      {isAdmin && reportingTarget && <ReportingLineEditor key={reportingTarget.id} employee={reportingTarget} onClose={() => setReportingTarget(null)} />}
       {showForm && (
         <UserFormModal
           user={editing}
