@@ -34,7 +34,8 @@ if (!/CREATE TABLE "employee_reporting_lines"/.test(result.stdout) ||
       !supplement.includes('CREATE TABLE IF NOT EXISTS ' + table + ' ('))) {
   throw new Error('Baseline and supplemental table inventory mismatch');
 }
-fs.writeFileSync(path.join(directory, 'baseline.sql'), result.stdout, { flag: 'wx' });
+const verification = fs.readFileSync(path.join(backend, 'sql/verify_customer_order_baseline.sql'), 'utf8');
+fs.writeFileSync(path.join(directory, 'baseline.sql'), result.stdout + '\n' + verification, { flag: 'wx' });
 if (process.argv.includes('--generate-client')) {
   const generated = spawnSync(process.execPath, [
     path.join(backend, 'node_modules/prisma/build/index.js'), 'generate', '--schema', schema,

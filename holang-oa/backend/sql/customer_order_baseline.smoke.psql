@@ -1,0 +1,51 @@
+\set ON_ERROR_STOP on
+BEGIN;
+DO $guard$
+BEGIN
+  IF current_database() !~ '^oa_db004_test_[a-z0-9_]+$'
+     OR inet_server_addr() IS NULL
+     OR inet_server_addr() NOT IN ('127.0.0.1'::inet, '::1'::inet)
+     OR EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace) THEN
+    RAISE EXCEPTION 'Requires a dedicated empty loopback OA-DB-004 test database';
+  END IF;
+END
+$guard$;
+CREATE TABLE public.customers (id text PRIMARY KEY);
+CREATE TABLE public.orders ("customerId" text, "amountWithoutTax" numeric);
+
+SAVEPOINT missing_fk;
+\set ON_ERROR_STOP off
+\ir verify_customer_order_baseline.sql
+\set gate_state :SQLSTATE
+\set gate_message :LAST_ERROR_MESSAGE
+\set ON_ERROR_STOP on
+ROLLBACK TO missing_fk;
+SELECT :'gate_state' = 'P0001' AND :'gate_message' = 'Missing validated order-to-customer foreign key' AS rejected \gset
+\if :rejected
+\else
+  DO $$ BEGIN RAISE EXCEPTION 'Missing foreign key was not rejected as expected'; END $$;
+\endif
+
+ALTER TABLE public.orders ADD CONSTRAINT fixture_fk FOREIGN KEY ("customerId") REFERENCES public.customers(id) NOT VALID;
+SAVEPOINT unvalidated_fk;
+\set ON_ERROR_STOP off
+\ir verify_customer_order_baseline.sql
+\set gate_state :SQLSTATE
+\set gate_message :LAST_ERROR_MESSAGE
+\set ON_ERROR_STOP on
+ROLLBACK TO unvalidated_fk;
+SELECT :'gate_state' = 'P0001' AND :'gate_message' = 'Missing validated order-to-customer foreign key' AS rejected \gset
+\if :rejected
+\else
+  DO $$ BEGIN RAISE EXCEPTION 'Unvalidated foreign key was not rejected as expected'; END $$;
+\endif
+
+ALTER TABLE public.orders VALIDATE CONSTRAINT fixture_fk;
+\ir verify_customer_order_baseline.sql
+ROLLBACK;
+SELECT to_regclass('public.customers') IS NULL AND to_regclass('public.orders') IS NULL AS clean \gset
+\if :clean
+  \echo PASS: all three foreign key states verified; no fixture tables remain
+\else
+  DO $$ BEGIN RAISE EXCEPTION 'Fixture tables remain after rollback'; END $$;
+\endif
