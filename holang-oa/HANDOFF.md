@@ -7,7 +7,7 @@
 - Git：`system-build@e59879f` 与 `origin/system-build` 一致；本轮有 4 项源码/测试和 6 份 OA 任务记录未暂存；另有既有敏感治理文档改动未触碰，禁止擅自提交或推送。
 - Git 范围：仓库根是上级“系统建设”；后续仅可按 `holang-oa/` 路径审查，绝不可全仓暂存同级 `design-system/`、`prototypes/` 或 `outputs/`。
 - Git 审查：`OA-GIT-012` 的 G1–G5 是已提交基线；本轮 `OA-CRM-002-SCOPE-001` 已隔离复验 16/16，`outputs/` 运行器与证据不进提交。
-- 下一步：R2b 待责任人、目标环境和变更窗口；凭据轮换、提交及预发布均须另批。
+- 下一步：OA-DB-004 空库、配置、待办和离职移交实测通过；核实预发布实例并锁定候选。本地提交 `87e2ab5` 未推送。
 - 禁止：不读取真实企微、不迁现有库、不启动 Compose、不改凭据/权限/生产配置、不部署、不提交或推送。
 - 证据：`docs/crm-v1/crm-regression-checklist-oa-crm-002-2026-10-26.md`、`docs/crm-v1/oa-crm-002-isolated-business-acceptance-2026-11-27.md`。
 - 最后更新：2026-12-01；主线直接维护。

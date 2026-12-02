@@ -1,6 +1,10 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcrypt';
 
+if (process.env.NODE_ENV === 'production' || process.env.OA_ALLOW_LOCAL_SEED !== '1') {
+  throw new Error('OA seed is disabled: requires explicit local opt-in and a non-production environment.');
+}
+
 const prisma = new PrismaClient();
 
 async function main() {

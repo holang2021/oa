@@ -1,3 +1,7 @@
+if (process.env.NODE_ENV === 'production' || process.env.OA_ALLOW_LOCAL_SEED !== '1') {
+  throw new Error('OA seed is disabled: requires explicit local opt-in and a non-production environment.');
+}
+
 const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcrypt');
 const prisma = new PrismaClient();

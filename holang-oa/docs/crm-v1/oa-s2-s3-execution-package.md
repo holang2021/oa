@@ -1,0 +1,62 @@
+# HOLANG OA：S2 + S3 执行包
+
+状态：S1 本地构建与定向回归通过；OA-DB-004 的空库、配置及待办 SQL、三项配置服务、同域离职移交流程已实测。候选锁定及上线门禁仍待验收。
+
+## S1 已验证与待补
+
+- 已核实获批的 11 份文件在本地提交 `87e2ab5`，未推送。S1 新改动未包含在该提交中，不把旧提交当成最终候选。
+- 后端 TypeScript 构建及前端 TypeScript/Vite 构建通过，产物分别在 `outputs/s1-backend-build`、`outputs/s1-frontend-build`；前端有旧浏览器数据和包体提示。未装依赖。
+- 现有隔离运行器回归含客户/商机 16/16（`export-handoff-suite-nyytuk`）、订单/业绩 17/17（`export-handoff-suite-OG9mtm`）、直属关系 4/4（`export-handoff-suite-rYntNg`）和排行 11/11（`quote-units-Wt6adU`）。证据位于 `outputs/crm-login-flow-WKjYxQ/`，不是全量回归。
+- 两个 seed 入口在生产环境即使显式开启本地许可也会非零退出；未建数据库客户端、未执行种子。历史部署脚本只做停用方案：不调用 `deploy/` 下的临时诊断、备份、部署或自托管安装脚本；按用途和引用建立清单，含敏感类别的脚本先按 OA-SEC-007 管理。替换/隔离/删除或历史重写另行批准，本轮不移动任何文件。
+- OA-DB-004：独立 PostgreSQL DDL 在 `backend/sql/setup_config_tables.postgresql.sql`；隔离检查在同目录 `config_tables.postgresql.smoke.psql`。现有 SQLite SQL、schema 和源库不动。隔离实例实测结果见下一节。
+
+## OA-DB-004 隔离验证
+
+2026-12-01 完整服务复跑：PostgreSQL 16.16 仅监听本机；空库、原生 SQL 及三个配置服务全部通过。真实同域离职移交服务已核对客户和商机改归属、跟进、停用员工、审计、管理员专属待办与关闭留痕。测试注入独立客户端，同时覆盖自行创建客户端和共享客户端的服务；只用新建空库的模拟数据，实例正常关闭。此次不是目标库恢复演练。
+
+2026-12-01 本机复验：EDB PostgreSQL 16.16 Windows 便携包 SHA-256 `add1de261b150e6923266abee293f05050795e73f5356158aee4221a2170c073` 与发布方一致。独立实例只监听 `127.0.0.1`；空库基线、补充 DDL、配置三表幂等检查、离职待办原生插入及标记完成均通过，测试 schema 回滚后无残留。真实币种、编码规则、字段配置服务读写回查通过，合成记录回滚后无残留。临时实例已正常关闭，未接触 SQLite 源库或腾讯云。首次初始化遇 Windows 中文路径编码问题，便携二进制及数据目录均改用 F 盘 ASCII 路径后通过；没有改变项目路径。
+
+离线基线生成已通过：`node.exe backend/scripts/postgresql-offline-baseline.cjs` 使用当前 SQLite Prisma 模型的独立副本，生成 `outputs/oa-db004-offline-K1RbQ0/baseline.sql`（SHA-256 `6A32B1EF9390950CC504B71BD3A3ABD3DB52AC764CD8E98442D8384CA1E9C08C`）。验证了汇报关系表由主基线创建，配置三表由补充 DDL 创建，两者不重复。未连接数据库，不替代下列实测。
+
+1. 在空白回环测试实例上建专用库，名称为 `oa_db004_test_<runid>`。从锁定版本的 Prisma schema 派生 PostgreSQL 基线，不改 SQLite 源文件，不重放混合方言迁移。
+2. 在专用库的 public schema 安装空库基线后，用本机测试身份执行 `psql -X -h 127.0.0.1 -d oa_db004_test_<runid> -f backend/sql/config_tables.postgresql.smoke.psql`。脚本验证三表、SQL 参数读写约定、初始化不覆盖，并用基线 `public.todos` 的表结构验证离职待办原生插入、管理员范围与完成字段。全程使用独立 schema，最后回滚并确认 schema 不残留。不允许指向远端库。
+3. 用同一隔离目标验证实际 Prisma 客户端与原生 SQL 服务，包括币种、编号、字段配置、待办和离职交接。记录成功断言、版本和非敏感失败摘要；只有全通过才能关闭兼容门禁。脚本单位探测不能替代服务集成。
+
+三项真实配置服务入口已备：`node.exe backend/scripts/postgresql-offline-baseline.cjs --generate-client` 已离线成功生成独立 PostgreSQL 客户端于 `backend/outputs/oa-db004-offline-zRrzeo`；不覆盖应用客户端。隔离库安装基线和补充 DDL 后，在测试进程设置 `NODE_ENV=test` 并受控注入 `OA_DB004_TEST_URL`，执行 `node.exe backend/node_modules/tsx/dist/cli.mjs backend/scripts/postgresql-config-services-smoke.cjs backend/outputs/oa-db004-offline-zRrzeo`。非回环地址被拒绝（已负测）；写入前检查真实数据库名和回环服务器地址，成功时强制回滚并核对无残留。三项配置服务、待办 SQL 和同域离职移交均已实测。
+
+## S2：固定候选与预发布安全治理
+
+S1 拟审范围（未暂存、非最终候选）：以 `87e2ab5751c69a67dbba14f481834f05f0554a15` 为基线，只审以下七份技术文件和三份记录（OA 接力、发布清单、本执行包）。两个 seed 在非生产且未显式授权时也已验证拒绝运行。
+
+| 技术文件 | 本地 Git 对象指纹 |
+|---|---|
+| `backend/demo-seed.js` | `421dacf0f26e97e0a3ec95767836a503c667e5ae` |
+| `backend/prisma/seed.ts` | `f8f83be53515a381404432fb1158f2ae1d611e5b` |
+| `backend/scripts/postgresql-config-services-smoke.cjs` | `856c83235930394cfc04941fd5767d0cd644f8c0` |
+| `backend/scripts/postgresql-offboarding-smoke.cjs` | `c41f8d750bcab21adb8a7e58739008f5b215c866` |
+| `backend/scripts/postgresql-offline-baseline.cjs` | `0fb06c27252359e12377b504423508aa1a995c1a` |
+| `backend/sql/config_tables.postgresql.smoke.psql` | `f6a420bddaadb350ce0204f20a1aa30a26b38e84` |
+| `backend/sql/setup_config_tables.postgresql.sql` | `f9c098ec6fb9d5a40e7b965a26202fbac007c9cb` |
+
+保留并排除工作区中并行修改的 `backend/package.json`、`packages/oa/package.json` 和既有敏感治理文档；两处 `outputs/` 及同级项目均不得暂存。正式候选需在批准提交后重新核对实际树、锁文件、构建与测试结果；以上指纹不证明当前工作区构建等同于候选。
+
+2026-12-01 放行前复核：七份技术文件指纹 7/7 一致，暂存区为空。工作区核心回归 48/48，证据目录为 `outputs/crm-login-flow-WKjYxQ/` 下的 `export-handoff-suite-0MiGOq`（16/16）、`export-handoff-suite-y38FRP`（17/17）、`export-handoff-suite-ub4GhC`（4/4）和 `quote-units-7On09B`（11/11）。等批准后先只提交上述 10 份并复核实际提交树，再用该提交的构建与回归证据锁定 SHA。若文件范围、验证结果或目标实例任一不符，停止，不推送、不轮换。
+
+- 放行前：明确目标腾讯云实例与身份，由刘总审批、OA 主线与运维执行，20:00 后安排窗口；当前 OA 子目录未找到引用的采购恢复原单，不能据历史路径推定实例。锁定候选文件、构建/测试结果、候选 SHA，并审核差异，排除既有敏感治理改动及 `outputs/`。
+- 获批后：只推核对过的候选到 `origin/system-build`；凭据由指定运维通过受控渠道轮换，逐服务核对新凭据可用和已暴露旧值失效，处理默认管理员。检查仓库与日志脱敏，只记类别、责任人、时间和结果。
+- 停止与恢复：新值验证失败或旧值仍可用立即停。用受控的新凭据恢复服务或回到兼容的应用版本，不重新启用已暴露值，不强推。
+
+## S3：腾讯云预发布演练
+
+候选复验对照（S1 本地产物，不是签名或固定 SHA 证明）：两份锁文件 SHA-256 分别为后端 `6FF0C875557D8286EB0C84FEF3BFA37394FF9DB017F856AC2A1CB1BA7DCB9901`、前端 `62A2C20BE9B6862A77A6CDBE3EC9F18C2D563B598033C43B5EFAE7FEC8E0BC10`。后端入口语法通过，SHA-256 `C467625F632B285F70F0DE0674DF501E4898675C1818CDF44DF97D7F099D0A6C`；前端入口 SHA-256 `7FD84C58C70DEBD3C84D4217EBFC1DA93769414E92DF6B135E2CDEA1CF881235`，两份入口引用资源均存在：
+
++- `assets/index-BTZgoT8-.js`：`78B223BB74DD634028ADEF597ECEB460F941C64E3A8104D06BEF86E67777B076`
+- `assets/index-BP8z5NhP.css`：`9B561914275E9607C806CE400D2FACAA94C6FFC962B60F455472AF2F975B78E4`
+
+实际发布以固定 SHA 复建后的完整产物摘要为准；不因入口一致就省略全包核对或启动验证。
+
+- 获批后仅在指定预发布环境，用 OA-REL-010 的 PM2/TAT 参数按固定 SHA 部署。记录稳定版本与构建摘要，确认端口、入口和日志目录，不用 Docker/Compose。
+- 演练顺序：发布 → 健康检查 → 告警及轮转 → 应用回滚 → 从备份恢复到独立目标 → 再健康检查。备份先记 SHA-256，恢复后核对关键表记录数、代表性业务数据、备份时点及差异；未验证前不覆盖现有库。
+- 失败时中止并保留脱敏证据：把应用切回上一已验版本；恢复目标保留隔离，验证通过前不切换数据连接，不对生产补写。验证后给业务交付预发布网址与测试账号的受控发放方式，核对登录、PI/CI/PL 打印、团队可见范围及首次确认未税原币业绩。
+
+S1 实测齐备并锁定候选后，建议第 1 次批准口令：**批准 S2：推送已核验的 OA 候选 SHA，并仅在已确认的腾讯云预发布环境执行安全轮换及旧值失效验证。** 这不是 S3 部署或生产切换许可。
