@@ -29,3 +29,23 @@
 ## 审批边界
 
 创建或轮换凭据、修改 CI/CD 秘密变量、服务器配置、用户权限或 Git 历史均是高风险动作，必须在实施前由用户明确批准。主线可在批准前继续维护清单和验收设计，但不得读取、显示或写入真实值。
+
+
+## 2026-12-01 只读位置与类别清单（待批准替换）
+
+> 状态：仅完成只读核查与位置登记；仍未修改任何配置或轮换密钥，所有替换与轮换须单独批准后执行。
+
+| 优先级 | 文件与位置 | 检出类别 | Git 追踪 | 建议处置 |
+|---|---|---|---|---|
+| P0 | `README.md` 第 16、39、71、72、76 行 | 默认管理员账号参考、数据库连接与密钥字段说明 | 已追踪 | 移除默认管理员明文信息，改为占位符说明 |
+| P0 | `.env.example` 第 2（`DATABASE_URL`）、5（`JWT_SECRET`）等 6 行 | 非空默认敏感配置值 | 未追踪（`.gitignore` 忽略） | 清空敏感默认值，替换为 `<REPLACE_ME>` 占位符 |
+| P0 | `backend/prisma/seed.ts`（18 处）、`backend/demo-seed.js`（5 处） | 默认管理员账号与预设密码/哈希 | 已追踪 | 增加 `NODE_ENV !== 'production'` 硬守卫，改由环境变量注入初始化口令 |
+| P0 | `deploy/_verify_config_e2e.py:14`、`deploy/_verify_todo_e2e.py:14` | 密码字面量（`PASSWORD_LITERAL`） | 已追踪 | 改为环境变量读取，并轮换对应账号密码 |
+| P0 | `deploy/setup-self-hosted-runner.sh:13` | Token 字段字面量（`TOKEN_LITERAL`） | 已追踪 | 改为参数或环境变量注入；若非占位符按已暴露轮换 |
+| P1 | `deploy/_tmp_keytar_get.js:10–13` | 飞书应用 ID 标识（`FEISHU_APP_ID`）及临时脚本残留 | 已追踪 | 确认无用后移出代码库追踪 |
+| P1 | `docker-compose.yml:13–16,23` | 依赖 `.env` 注入敏感项 + 启动期自动推送 schema/seed | 已追踪 | 本轮不走 Docker（走 PM2/TAT），后续单独修复启动命令 |
+
+### 已确认安全项（无需改动）
+
+- `backend/src/` 业务目录未发现 `JWT_SECRET`、`EMAIL_CRED_ENCRYPTION_KEY`、`WECOM_CORPSECRET`、`DEEPSEEK_API_KEY` 硬编码 fallback（唯一匹配为测试文件 `lead-reporting.integration.test.ts:17` 的测试库 `DATABASE_URL`）。
+- 本地 `backend/.env`、`backend/.env.bak`、`backend/tok.txt`、`backend/login.json`、`backend/login2.json` 均已被 `.gitignore` 忽略，未进入 Git 仓库。

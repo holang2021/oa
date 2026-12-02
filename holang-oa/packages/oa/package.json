@@ -1,7 +1,7 @@
 {
   "name": "holang-oa",
   "private": true,
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "HOLANG 内部管理系统 (OA) - 统一办公自动化平台",
   "type": "module",
   "scripts": {

@@ -146,8 +146,6 @@ export const DEFAULT_ROLES: Role[] = [
       // 外销单据（PI/CI/PL）：销售经理可审阅
       '/export/proforma-invoices',
       '/export/export-docs',
-      '/analytics/customers',
-      '/analytics/opportunities',
       '/dealer-reports',
       '/partners',
     ],
@@ -194,9 +192,6 @@ export const DEFAULT_ROLES: Role[] = [
       '/domestic/orders',
       '/domestic/collections',
       '/domestic/deliveries',
-      '/erp/ar',
-      '/erp/ap',
-      '/erp/invoices',
       '/erp/accounts',
     ],
     actionPermissions: ['view', 'create', 'edit', 'export', 'approve'],

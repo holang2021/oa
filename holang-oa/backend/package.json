@@ -1,6 +1,6 @@
 {
   "name": "holang-oa-backend",
-  "version": "1.0.0",
+  "version": "3.0.0",
   "description": "HOLANG销售内部管理系统后端",
   "main": "dist/index.js",
   "scripts": {

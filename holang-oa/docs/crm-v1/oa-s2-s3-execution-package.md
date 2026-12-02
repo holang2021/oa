@@ -87,3 +87,13 @@ S1 拟审范围（未暂存、非最终候选）：以 `87e2ab5751c69a67dbba14f4
 | 2–5 分钟 | 仅在确认边界后无遗漏时，切回已验证的旧应用和保全的数据；读回健康、连接目标、末笔订单及分币汇总，再恢复服务。超过 5 分钟、锚点不符或增量未核清，一律保持保护状态并通知负责人，不宣称回滚成功。 |
 
 S1 实测齐备并锁定候选后，建议第 1 次批准口令：**批准 S2：推送已核验的 OA 候选 SHA，并仅在已确认的腾讯云预发布环境执行安全轮换及旧值失效验证。** 这不是 S3 部署或生产切换许可。
+
+
+## 2026-12-02 路线 A 变更：本机独立目录内网试运行（替代腾讯云采购）
+
+- **已拍板口径**：暂不采购腾讯云服务器；以当前本机（Windows + Node v24.21.0）作为 `HOLANG All In One v3.0（一期销售 CRM）` 公司内网试运行服务器。PostgreSQL 迁库与公网企微扫码留作二期上云。
+- **独立运行目录**：`F:\HOLANG_OA_RUNTIME\`（包含 `data/holang-crm.db`、`backups/`、`logs/`、`.env`、`FIRST_LOGIN_HANDOFF.txt`、`start-oa.cmd`、`run-backup.cmd`），与仓库历史 `.db` 完全物理隔离。
+- **运维脚本（`backend/scripts/`）**：
+  - `local-runtime-init.cjs`：生成强随机 `JWT_SECRET` / `EMAIL_CRED_ENCRYPTION_KEY`、初始化全新空 SQLite 库与 `setup_config_tables.sql`、创建首次强制改密管理员并写入本地交接文件（不在 stdout 打印明文）。
+  - `local-runtime-backup.cjs`：使用 Node 原生 `node:sqlite` `backup()` 执行在线热备并生成 `.sha256`，支持 `--verify-restore` 核验完整性与外键。
+  - `local-runtime-start.cjs`：加载独立目录 `.env` 启动 `backend/dist/index.js`（端口 `3001`，同时托管前端 `packages/oa/dist`）。
