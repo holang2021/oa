@@ -11,6 +11,10 @@ import { createAuditLog } from '../repositories/audit-log.repository';
 import { AppError } from '../middleware/errorHandler';
 import type { ServiceContext } from './types';
 import { QuoteStatus } from '../constants/enums';
+import { deriveSalesType, isCanonicalRole } from '../constants/roles';
+import type { Prisma } from '@prisma/client';
+import { prisma } from '../config/database';
+import { leadOwnerIds } from './reporting-line.service';
 
 export interface CreatePiInput {
   piNo?: string;
@@ -117,20 +121,42 @@ export async function confirmPi(id: string, ctx: ServiceContext) {
   return updated;
 }
 
-/** PI 列表（服务端域过滤：非全域仅 EXTERNAL） */
-export async function listPis(filter: piRepo.PiFilter, ctx: ServiceContext) {
-  const salesType = ctx.scope === 'ALL' ? 'EXTERNAL' : ctx.scope === 'EXTERNAL' ? 'EXTERNAL' : undefined;
-  return piRepo.findPis({ ...filter, salesType });
+async function piReadScope(db: Prisma.TransactionClient, ctx: ServiceContext): Promise<Prisma.PiWhereInput> {
+  if (!ctx.userId?.trim() || !isCanonicalRole(ctx.role) || deriveSalesType(ctx.role) !== ctx.scope ||
+      (ctx.scope !== 'EXTERNAL' && ctx.scope !== 'ALL')) {
+    throw new AppError('无权读取外销 PI', 403);
+  }
+  const personal = ctx.role === 'EXTERNAL_SALES';
+  let owners: string[];
+  if (personal) {
+    owners = [ctx.userId];
+  } else if (ctx.role === 'EXTERNAL_LEAD') {
+    owners = await leadOwnerIds(db, { id: ctx.userId, role: ctx.role });
+  } else if (['EXTERNAL_SUPPORT', 'ADMIN', 'FINANCE', 'AFTER_SALES', 'READONLY_AUDIT'].includes(ctx.role)) {
+    owners = (await db.user.findMany({ where: { isActive: true }, select: { id: true } })).map(user => user.id);
+  } else {
+    throw new AppError('无权读取外销 PI', 403);
+  }
+  const assigned: Prisma.CustomerWhereInput = {
+    salesOwnerId: { in: owners },
+    OR: [{ ownerId: null }, { ownerId: { equals: db.customer.fields.salesOwnerId } }],
+  };
+  return { salesType: 'EXTERNAL', customer: { salesType: 'EXTERNAL', inPublicPool: false,
+    OR: personal ? [assigned] : [assigned, { salesOwnerId: null, ownerId: { in: owners } }],
+  } };
 }
 
-/** PI 详情（域强制，带商品明细） */
+export async function listPis(filter: piRepo.PiFilter, ctx: ServiceContext) {
+  return prisma.$transaction(async db => piRepo.findPis(db, filter, await piReadScope(db, ctx)));
+}
+
 export async function getPi(id: string, ctx: ServiceContext) {
-  const p = await piRepo.findPiById(id);
-  if (!p) throw new AppError('PI 不存在', 404);
-  if (ctx.scope !== 'ALL' && (p.salesType ?? '').toUpperCase() !== ctx.scope) {
-    throw new AppError('无权查看该 PI', 403);
-  }
-  return { ...p, items: await piRepo.readPiItems(id) };
+  return prisma.$transaction(async db => {
+    const visibility = await piReadScope(db, ctx);
+    const pi = id ? await piRepo.findReadablePi(db, id, visibility) : null;
+    if (!pi) throw new AppError('PI 不存在', 404);
+    return { ...pi, items: await piRepo.readPiItems(pi.id, db) };
+  });
 }
 
 /**

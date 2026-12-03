@@ -68,7 +68,6 @@ export const getPis = async (req: AuthRequest, res: Response, next: NextFunction
         status: q.status,
         customerId: q.customerId,
         quoteRef: q.quoteRef,
-        salesType: q.salesType,
         skip: q.page ? (parseInt(q.page) - 1) * (parseInt(q.pageSize) || 20) : 0,
         take: parseInt(q.pageSize) || 20,
       },

@@ -271,6 +271,10 @@ function RenderTemplateContent({ template, data }: { template: PrintTemplate; da
   )
 }
 
+function htmlText(value: unknown): string {
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
 /** 生成打印 HTML：字体 / 字号 / 颜色全部走 printDesignTokens，与 React 预览同口径 */
 function generatePrintHTML(template: PrintTemplate, data: Record<string, any>): string {
   const { width, height, orientation } = template
@@ -282,13 +286,13 @@ function generatePrintHTML(template: PrintTemplate, data: Record<string, any>): 
     switch (field.type) {
       case 'header': {
         const text = field.key && val !== '' && val != null ? String(val) : (field.content || '')
-        return `<div style="text-align:${field.align || 'left'};font-size:${field.fontSize || PRINT_FONT_SIZES.body}px;font-weight:${field.bold ? 'bold' : 'normal'};margin-bottom:8px;line-height:1.4;">${text}</div>`
+        return `<div style="text-align:${field.align || 'left'};font-size:${field.fontSize || PRINT_FONT_SIZES.body}px;font-weight:${field.bold ? 'bold' : 'normal'};margin-bottom:8px;line-height:1.4;">${htmlText(text)}</div>`
       }
       case 'field': {
         if (field.optional && (val === '' || val == null)) return ''
         const { label, colon } = fieldLabel(field, data)
-        const labelHTML = field.hideLabel ? '' : `<span style="color:${PRINT_COLORS.secondary};font-size:${PRINT_FONT_SIZES.label}px;">${label}${colon}</span>`
-        return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:${PRINT_FONT_SIZES.body}px;line-height:1.4;${field.align === 'center' ? 'justify-content:center;' : field.align === 'right' ? 'justify-content:flex-end;' : ''}">${labelHTML}<span style="font-weight:500;">${String(val)}</span></div>`
+        const labelHTML = field.hideLabel ? '' : `<span style="color:${PRINT_COLORS.secondary};font-size:${PRINT_FONT_SIZES.label}px;">${htmlText(label)}${colon}</span>`
+        return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:${PRINT_FONT_SIZES.body}px;line-height:1.4;${field.align === 'center' ? 'justify-content:center;' : field.align === 'right' ? 'justify-content:flex-end;' : ''}">${labelHTML}<span style="font-weight:500;">${htmlText(String(val))}</span></div>`
       }
       case 'image':
         return `<div style="margin-bottom:8px;"><img src="${field.src || ''}" alt="HOLANG" style="height:${field.height || 28}px;width:auto;display:block;" /></div>`
@@ -296,8 +300,8 @@ function generatePrintHTML(template: PrintTemplate, data: Record<string, any>): 
         const cell = (f: PrintField) => {
           const v = f.key ? (data[f.key] ?? '') : ''
           const { label, colon } = fieldLabel(f, data)
-          const l = f.hideLabel ? '' : `<span style="color:${PRINT_COLORS.secondary};font-size:${PRINT_FONT_SIZES.label}px;white-space:nowrap;">${label}${colon}</span>`
-          return `<div style="display:flex;gap:6px;font-size:${PRINT_FONT_SIZES.body}px;margin-bottom:3px;line-height:1.4;">${l}<span style="font-weight:500;">${String(v)}</span></div>`
+          const l = f.hideLabel ? '' : `<span style="color:${PRINT_COLORS.secondary};font-size:${PRINT_FONT_SIZES.label}px;white-space:nowrap;">${htmlText(label)}${colon}</span>`
+          return `<div style="display:flex;gap:6px;font-size:${PRINT_FONT_SIZES.body}px;margin-bottom:3px;line-height:1.4;">${l}<span style="font-weight:500;">${htmlText(String(v))}</span></div>`
         }
         return `<div style="display:flex;gap:24px;align-items:flex-start;margin-bottom:10px;"><div style="flex:1;min-width:0;">${(field.left || []).map(cell).join('')}</div><div style="min-width:180px;">${(field.right || []).map(cell).join('')}</div></div>`
       }
@@ -307,13 +311,13 @@ function generatePrintHTML(template: PrintTemplate, data: Record<string, any>): 
         const cols = field.columns || []
         const border = tableBorder(field)
         const showNo = field.showRowNumber !== false
-        const th = cols.map(c => `<th style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;background:${field.bordered ? PRINT_COLORS.surface : PRINT_COLORS.bg};font-weight:${field.bordered ? 700 : 600};text-align:${c.align || 'left'};">${resolveContent(c.content, data)}</th>`).join('')
+        const th = cols.map(c => `<th style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;background:${field.bordered ? PRINT_COLORS.surface : PRINT_COLORS.bg};font-weight:${field.bordered ? 700 : 600};text-align:${c.align || 'left'};">${htmlText(resolveContent(c.content, data))}</th>`).join('')
         const tbody = items.length === 0
           ? `<tr>${cols.map(() => `<td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;">&nbsp;</td>`).join('')}</tr>`
           : items.map((item: any, i: number) => {
               const dataCells = hasTableFields
-                ? field.tableFields!.map(tf => `<td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;text-align:${tf.align === 'right' ? 'right' : tf.align === 'center' ? 'center' : 'left'};">${String(item[tf.key || ''] ?? '')}</td>`).join('')
-                : `<td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;">${item.name || item.productName || ''}</td><td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;">${item.spec || item.specification || ''}</td><td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;text-align:right;">${item.qty || item.quantity || ''}</td><td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;text-align:right;">${item.price || item.unitPrice || ''}</td><td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;text-align:right;">${item.amount || (item.qty && item.price ? item.qty * item.price : '')}</td>`
+                ? field.tableFields!.map(tf => `<td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;text-align:${tf.align === 'right' ? 'right' : tf.align === 'center' ? 'center' : 'left'};">${htmlText(String(item[tf.key || ''] ?? ''))}</td>`).join('')
+                : `<td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;">${htmlText(item.name || item.productName || '')}</td><td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;">${htmlText(item.spec || item.specification || '')}</td><td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;text-align:right;">${htmlText(item.qty || item.quantity || '')}</td><td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;text-align:right;">${htmlText(item.price || item.unitPrice || '')}</td><td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;text-align:right;">${htmlText(item.amount || (item.qty && item.price ? item.qty * item.price : ''))}</td>`
               const no = showNo ? `<td style="border:1px solid ${border};padding:5px 8px;font-size:${PRINT_FONT_SIZES.table}px;text-align:center;">${i + 1}</td>` : ''
               return `<tr>${no}${dataCells}</tr>`
             }).join('')
@@ -324,7 +328,7 @@ function generatePrintHTML(template: PrintTemplate, data: Record<string, any>): 
       case 'spacer':
         return `<div style="height:12px;"></div>`
       case 'qrcode':
-        return `<div style="display:flex;justify-content:${field.align === 'center' ? 'center' : field.align === 'right' ? 'flex-end' : 'flex-start'};margin-bottom:8px;"><div style="width:96px;height:96px;background:${PRINT_COLORS.bg};border:1px solid ${PRINT_COLORS.border};border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:${PRINT_FONT_SIZES.label}px;color:${PRINT_COLORS.muted};">${val ? String(val).slice(0, 12) : 'QR CODE'}</div></div>`
+        return `<div style="display:flex;justify-content:${field.align === 'center' ? 'center' : field.align === 'right' ? 'flex-end' : 'flex-start'};margin-bottom:8px;"><div style="width:96px;height:96px;background:${PRINT_COLORS.bg};border:1px solid ${PRINT_COLORS.border};border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:${PRINT_FONT_SIZES.label}px;color:${PRINT_COLORS.muted};">${htmlText(val ? String(val).slice(0, 12) : 'QR CODE')}</div></div>`
       default:
         return ''
     }

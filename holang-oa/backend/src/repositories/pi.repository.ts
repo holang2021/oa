@@ -4,6 +4,7 @@
 // 仅落库 PI 记录（复用 Quote 数据），不做模板引擎强校验（那是 1-C）。
 // ============================================================
 import { prisma } from '../config/database';
+import type { Prisma } from '@prisma/client';
 
 export interface CreatePiInput {
   piNo: string;
@@ -24,7 +25,6 @@ export interface PiFilter {
   search?: string;
   status?: string;
   customerId?: string;
-  salesType?: string;
   quoteRef?: string;
   skip?: number;
   take?: number;
@@ -52,8 +52,8 @@ export async function savePiItems(id: string, items: PiItem[]) {
   return items;
 }
 
-export async function readPiItems(id: string): Promise<PiItem[]> {
-  const rows = await prisma.$queryRaw<Array<{ items_json: string | null }>>`SELECT items_json FROM pis WHERE id = ${id}`;
+export async function readPiItems(id: string, db: Pick<Prisma.TransactionClient, '$queryRaw'> = prisma): Promise<PiItem[]> {
+  const rows = await db.$queryRaw<Array<{ items_json: string | null }>>`SELECT items_json FROM pis WHERE id = ${id}`;
   const raw = rows?.[0]?.items_json;
   if (!raw) return [];
   try {
@@ -119,8 +119,15 @@ export async function findPiByNo(piNo: string) {
   return prisma.pi.findUnique({ where: { piNo } });
 }
 
-export async function findPis(filter: PiFilter) {
-  const where: Record<string, unknown> = {};
+export function findReadablePi(db: Prisma.TransactionClient, id: string, visibility: Prisma.PiWhereInput) {
+  return db.pi.findFirst({
+    where: { id, AND: visibility },
+    include: { customer: true, creator: { select: { id: true, name: true } } },
+  });
+}
+
+export async function findPis(db: Prisma.TransactionClient, filter: PiFilter, visibility: Prisma.PiWhereInput) {
+  const where: Prisma.PiWhereInput = { AND: visibility };
   if (filter.search) {
     where.OR = [
       { piNo: { contains: filter.search } },
@@ -130,20 +137,19 @@ export async function findPis(filter: PiFilter) {
   if (filter.status) where.status = filter.status;
   if (filter.customerId) where.customerId = filter.customerId;
   if (filter.quoteRef) where.quoteRef = filter.quoteRef;
-  if (filter.salesType) where.salesType = filter.salesType.toUpperCase();
 
   const [list, total] = await Promise.all([
-    prisma.pi.findMany({
+    db.pi.findMany({
       where,
       include: {
         customer: { select: { id: true, companyName: true } },
         creator: { select: { id: true, name: true } },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       skip: filter.skip ?? 0,
       take: filter.take ?? 20,
     }),
-    prisma.pi.count({ where }),
+    db.pi.count({ where }),
   ]);
   return { list, total };
 }

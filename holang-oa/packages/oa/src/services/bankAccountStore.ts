@@ -177,11 +177,12 @@ function normalizeList(stored: any[]): BankAccount[] {
   return stored.map(normalizeBankAccount)
 }
 
-export async function initBankAccounts(): Promise<BankAccount[]> {
+export async function initBankAccounts(requireConfigured = false): Promise<BankAccount[]> {
   try {
     const res = await api.get<Record<string, any[]>>('/field-configs')
     if (res.code === 0 && res.data) {
       const stored = res.data[BANK_ACCOUNT_MODULE]
+      if (requireConfigured && !Array.isArray(stored)) throw new Error('缺少收款账户配置')
       cache = Array.isArray(stored) ? normalizeList(stored) : DEFAULT_BANK_ACCOUNTS.map(a => ({ ...a }))
       writeLocal(cache)
       const storedProfile = res.data[COMPANY_PROFILE_MODULE]
@@ -193,6 +194,7 @@ export async function initBankAccounts(): Promise<BankAccount[]> {
       return cache
     }
   } catch { /* 后端不可用时用本机缓存或内置真源 */ }
+  if (requireConfigured) throw new Error('未能读取收款账户配置，不能打印 PI')
   cache = readLocal() || DEFAULT_BANK_ACCOUNTS.map(a => ({ ...a }))
   getCompanyProfile()
   return cache

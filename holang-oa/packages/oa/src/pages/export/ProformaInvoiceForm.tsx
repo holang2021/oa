@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { ArrowLeft, Save, FileText, Plus, Trash2, Copy, Check } from 'lucide-react'
 import { usePrintPreview } from '../../components/PrintPreview'
@@ -14,34 +14,11 @@ import {
 // 收款账户按币种默认协同：选 USD / EUR / CNY 自动带出各自账户与回款路径（刘总 2026-11-08）
 import {
   initBankAccounts, getBankAccounts, getBankAccountForExport, missingBankFields,
-  buildBankPrintData, buildBankCopyText, type BankAccount,
+  buildBankCopyText, type BankAccount,
 } from '../../services/bankAccountStore'
 import { copyText } from '../../services/clipboard'
+import { buildNotes, buildPiPrintData, formFromSavedPi, money, type PiForm } from '../../services/piPrint'
 
-interface PiForm {
-  piCode: string
-  customerId: string
-  customerName: string
-  // 买方抬头资料（打印件 To / Address / CONTACT / Tel. / E-mail）：
-  // 选客户时从客户资料初始化，之后销售可在本单据直接改，随 PI 的 notes 一起保存。
-  // 不强制同步回客户资料、不永久引用（LOCKED 总纲第 5 条）。
-  buyerAddress: string
-  buyerAttn: string
-  buyerTel: string
-  buyerEmail: string
-  quotationId: string
-  piDate: string
-  validityDays: number
-  status: string
-  currency: string
-  totalAmount: number
-  items: PiItem[]
-  paymentTerms: string
-  deliveryTerms: string
-  deliveryDate: string
-  signedAt: string
-  notes: string
-}
 
 /**
  * 录入控件视觉基线（刘总 11-09「框线太小，请重新通盘设计」）
@@ -76,8 +53,6 @@ const FIELD_LABEL = 'block min-h-[40px] text-[13px] leading-5 text-gray-500'
 // 单位默认 pcs（刘总 11-09）：只是新行的初始值，输入框仍可自由改，不写死、不锁字段、不建枚举。
 const DEFAULT_PI_UNIT = 'pcs'
 const emptyItem = (): PiItem => ({ productCode: '', hsCode: '', name: '', qty: 1, unit: DEFAULT_PI_UNIT, price: 0, amount: 0 })
-// 与真实 Allum PI 单据一致的千分位两位小数写法，如 13,800.00
-const money = (n: number) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 const emptyForm = (): PiForm => ({
   piCode: '',
@@ -123,56 +98,6 @@ const deliveryDateOptions = [
   '20 DAYS AFTER RECEIVING THE PREPAYMENT / THE ESTIMATED CIF SHIPPING TIME TO MIAMI IS APPROXIMATELY 40 DAYS.',
 ]
 
-// 付款条款 / 交易条件 / 交货期都是可协商文本，PI 表没有独立列，统一带前缀存进 notes，
-// 编辑页按前缀解析回来（否则保存后重开全丢，销售只能重新敲一遍）。
-// 分隔符兼容旧版的「；」单行格式与新版「换行」格式。
-const NOTE_PREFIX = {
-  paymentTerms: '付款条款: ',
-  deliveryTerms: '交货条款: ',
-  deliveryDate: '交货期: ',
-  buyerAddress: '买方地址: ',
-  buyerAttn: '买方联系人: ',
-  buyerTel: '买方电话: ',
-  buyerEmail: '买方邮箱: ',
-} as const
-
-function parseNotes(raw?: string | null) {
-  const text = raw || ''
-  // 新版按换行分（自由备注里的分号原样保留）；仅旧版那种「一整行用；连接」才退回按分号切。
-  const lines = (text.includes('\n') ? text.split('\n') : text.split('；')).map(s => s.trim()).filter(Boolean)
-  const pick = (p: string) => {
-    const line = lines.find(l => l.startsWith(p))
-    return line ? line.slice(p.length).trim() : ''
-  }
-  const prefixes = Object.values(NOTE_PREFIX) as string[]
-  const free = lines.filter(l => !prefixes.some(p => l.startsWith(p))).join('\n')
-  return {
-    paymentTerms: pick(NOTE_PREFIX.paymentTerms),
-    deliveryTerms: pick(NOTE_PREFIX.deliveryTerms),
-    deliveryDate: pick(NOTE_PREFIX.deliveryDate),
-    buyerAddress: pick(NOTE_PREFIX.buyerAddress),
-    buyerAttn: pick(NOTE_PREFIX.buyerAttn),
-    buyerTel: pick(NOTE_PREFIX.buyerTel),
-    buyerEmail: pick(NOTE_PREFIX.buyerEmail),
-    notes: free,
-  }
-}
-
-// 返回空串而不是 undefined：编辑时清空条款/备注也要能写回库，否则后端会把「没传」当成「不修改」。
-function buildNotes(f: PiForm): string {
-  const parts: string[] = []
-  // (v || '') 兼容老单据 / 尚未带新字段的对象，避免 undefined.trim() 抛错
-  if ((f.paymentTerms || '').trim()) parts.push(NOTE_PREFIX.paymentTerms + f.paymentTerms.trim())
-  if ((f.deliveryTerms || '').trim()) parts.push(NOTE_PREFIX.deliveryTerms + f.deliveryTerms.trim())
-  if ((f.deliveryDate || '').trim()) parts.push(NOTE_PREFIX.deliveryDate + f.deliveryDate.trim())
-  if ((f.buyerAddress || '').trim()) parts.push(NOTE_PREFIX.buyerAddress + f.buyerAddress.trim())
-  if ((f.buyerAttn || '').trim()) parts.push(NOTE_PREFIX.buyerAttn + f.buyerAttn.trim())
-  if ((f.buyerTel || '').trim()) parts.push(NOTE_PREFIX.buyerTel + f.buyerTel.trim())
-  if ((f.buyerEmail || '').trim()) parts.push(NOTE_PREFIX.buyerEmail + f.buyerEmail.trim())
-  const free = (f.notes || '').trim()
-  if (free) parts.push(free)
-  return parts.join('\n')
-}
 
 export default function ProformaInvoiceForm() {
   const { id } = useParams<{ id: string }>()
@@ -186,6 +111,9 @@ export default function ProformaInvoiceForm() {
   const [customers, setCustomers] = useState<any[]>([])
   const [quotes, setQuotes] = useState<Quote[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadedId, setLoadedId] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const previewVersion = useRef(0)
   // 币种下拉与汇率同源：先同步读缓存，再从后端 /currencies 预热一次（与系统设置同一张表）。
   const [currencyList, setCurrencyList] = useState<Currency[]>(getActiveCurrencies())
   // 收款账户来自后端配置；先用内置真源渲染，异步加载完成后刷新（触发按币种协同重算）
@@ -208,60 +136,32 @@ export default function ProformaInvoiceForm() {
   }, [])
 
   useEffect(() => {
+    let current = true
     ;(async () => {
       setLoading(true)
+      setLoadError(null)
+      setLoadedId(null)
       try {
         const custData: any = await getCustomers({ salesType: 'EXTERNAL' })
+        if (!current) return
         setCustomers(Array.isArray(custData) ? custData : custData?.list || [])
         if (isEdit && id) {
           const pi = await getPiById(id)
-          if (pi) {
-            const parsed = parseNotes(pi.notes)
-            const loadedItems: PiItem[] = Array.isArray(pi.items) && pi.items.length
-              ? pi.items.map((it: any) => ({
-                  productCode: it.productCode || '',
-                  hsCode: it.hsCode || '',
-                  name: it.name || '',
-                  qty: Number(it.qty ?? 1) || 1,
-                  unit: it.unit || '',
-                  price: Number(it.price ?? 0) || 0,
-                  amount: Number(it.amount ?? 0) || 0,
-                }))
-              : [emptyItem()]
-            // 明细读入后，总金额由下方 useEffect 按明细合计自动派生
-            setForm({
-              piCode: pi.piNo || '',
-              customerId: pi.customerId || '',
-              customerName: '',
-              buyerAddress: parsed.buyerAddress,
-              buyerAttn: parsed.buyerAttn,
-              buyerTel: parsed.buyerTel,
-              buyerEmail: parsed.buyerEmail,
-              quotationId: pi.quoteRef || '',
-              piDate: (pi.issuedAt || '').slice(0, 10) || new Date().toISOString().split('T')[0],
-              validityDays: 30,
-              status: pi.status || 'DRAFT',
-              currency: pi.currency || 'USD',
-              totalAmount: pi.amount || 0,
-              items: loadedItems,
-              paymentTerms: parsed.paymentTerms,
-              deliveryTerms: parsed.deliveryTerms,
-              deliveryDate: parsed.deliveryDate,
-              signedAt: '',
-              notes: parsed.notes,
-            })
-            // 明细为空的旧单据保留后端原金额（历史真事实不被清零）；有明细时由下方 useEffect 自动派生。
-          }
+          if (!current) return
+          const saved = formFromSavedPi(pi, id)
+          setForm({ ...saved, items: saved.items.length ? saved.items : [emptyItem()] })
+          setLoadedId(id)
         } else {
           const dateStr = new Date().toISOString().split('T')[0].replace(/-/g, '').slice(2)
           setForm(prev => ({ ...prev, piCode: `PI-${dateStr}-NEW` }))
         }
       } catch (e: any) {
-        alert(e?.message || '加载失败')
+        if (current) setLoadError('PI 加载失败或无权读取，不能编辑或打印')
       } finally {
-        setLoading(false)
+        if (current) setLoading(false)
       }
     })()
+    return () => { current = false; previewVersion.current++ }
   }, [id, isEdit])
 
   // 选中客户后加载该客户的「已接受(ACCEPTED)外销报价」供关联
@@ -364,52 +264,16 @@ export default function ProformaInvoiceForm() {
   const addItem = () => setForm(prev => ({ ...prev, items: [...prev.items, emptyItem()] }))
   const removeItem = (idx: number) => setForm(prev => ({ ...prev, items: prev.items.filter((_, i) => i !== idx) }))
 
-  // 把「PI 表单 + 客户 + 销售录入的商品明细」组装成打印数据。
-  // 买方/单据头数据键与 CI/PL 模板一致，同一客户信息不重复录入（刘总 PI/CI/PL 互通原则）。
-  const buildPiPrintData = (): Record<string, any> => {
-    const c: any = selectedCustomer || {}
-    // 币种符号取系统汇率真源（$ / € / ¥ / £）：只出现在 Unit Price / Total 两个列头与 TOTAL 行，
-    // 表格内金额回到纯数字，不再重复带符号（刘总 11-09：删掉 US Dollar 行，改成 Unit Price ($) / Total ($)）
-    const currencySymbol = activeCurrency?.symbol || ''
-    const printableItems = form.items
-      .filter(it => (it.name || '').trim() !== '' || Number(it.price) > 0)
-      .map((it, idx) => ({
-        // 产品编号：销售填了型号/料号就显示它，没填则退化为行号 1、2、3（Item No.）
-        productCode: (it.productCode || '').trim() || String(idx + 1),
-        hsCode: it.hsCode || '',
-        name: it.name || '',
-        qty: it.unit ? `${it.qty} ${it.unit}` : String(it.qty),
-        price: money(it.price),
-        amount: money(it.amount),
-      }))
-    return {
-      // 买方抬头取自本单据可编辑字段（选客户时初始化、之后可自由改、随 PI 保存）。
-      // 不再直接从客户对象取：客户资料可能没维护联系人，且列表接口未必带 contacts。
-      buyerName: c.name || form.customerName || '',
-      buyerAddress: form.buyerAddress,
-      buyerAttn: form.buyerAttn,
-      buyerTel: form.buyerTel,
-      buyerEmail: form.buyerEmail,
-      invoiceNo: form.piCode || '',
-      invoiceDate: form.piDate || '',
-      countryOfOrigin: 'CHINA',
-      // 列头占位符 {currencySymbol} 用这个符号注入；PI 打印件不再单独输出 US Dollar 名称行
-      currencySymbol,
-      currencyName: `${currencySymbol} ${activeCurrency?.nameEn || form.currency}`.trim(),
-      // 无明细时输出空表（渲染器给一行空单元格）；内部操作提示不进客户可见的打印数据
-      items: printableItems,
-      totalAmount: form.totalAmount ? `${currencySymbol}${money(form.totalAmount)}` : '',
-      amountInWords: '',
-      transactionMethod: form.deliveryTerms || '',
-      paymentTerm: form.paymentTerms || '',
-      deliveryDate: form.deliveryDate || '',
-      remarks: form.notes || '',
-      // 收款账户按当前币种自动协同：不再写死美元账号；资料不全时输出待维护提示而非错账号
-      ...buildBankPrintData(form.currency),
+  const handleExportPdf = async () => {
+    const request = ++previewVersion.current
+    try {
+      const printable = id ? formFromSavedPi(await getPiById(id), id) : form
+      await initBankAccounts(true)
+      if (previewVersion.current === request) openPreview('tpl-pi-print', buildPiPrintData(printable))
+    } catch (error) {
+      if (previewVersion.current === request) alert(error instanceof Error ? error.message : 'PI 暂不能打印')
     }
   }
-
-  const handleExportPdf = () => openPreview('tpl-pi-print', buildPiPrintData())
 
   const handleSave = async () => {
     if (!form.customerId) { alert('请选择客户'); return }
@@ -459,7 +323,8 @@ export default function ProformaInvoiceForm() {
     }
   }
 
-  if (loading) {
+  if (loadError) return <div role="alert" className="card text-red-700">{loadError}</div>
+  if (loading || (isEdit && loadedId !== id)) {
     return <div className="p-6 text-sm text-gray-500">加载中…</div>
   }
 
@@ -480,9 +345,9 @@ export default function ProformaInvoiceForm() {
           <Save size={14} className="mr-1" />
           {saving ? '保存中...' : '保存'}
         </button>
-        <button onClick={handleExportPdf} className="btn btn-outline text-sm" title="先预览，再在预览页点「打印」另存为 PDF">
+        <button onClick={handleExportPdf} className="btn btn-outline text-sm" title={id ? '仅打印已保存版本；如有修改，请先保存' : '先预览，再在预览页打印'}>
           <FileText size={14} className="mr-1" />
-          导出 PDF（预览）
+          {id ? '预览已保存 PDF' : '导出 PDF（预览）'}
         </button>
       </div>
 
@@ -526,6 +391,7 @@ export default function ProformaInvoiceForm() {
               setForm(prev => ({
                 ...prev,
                 customerId: cid,
+                customerName: c.name || c.companyName || '',
                 quotationId: '',
                 // 客户资料只做初始化来源：带出后仍可自由改、不永久引用、不强制同步（LOCKED 总纲第5条）。
                 // 兼容 Customer 映射字段与 Prisma 原始 contacts[] / companyPhone。

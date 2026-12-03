@@ -7,6 +7,7 @@ import api, { PaginatedData } from './api'
 
 // 后端 Prisma 返回的原始 PI 数据
 export interface ProformaInvoiceRaw {
+  customer?: { id: string; companyName: string; salesType?: string | null } | null
   currency?: string | null
   id: string
   piNo?: string | null
@@ -21,6 +22,7 @@ export interface ProformaInvoiceRaw {
 
 // 前端使用的 PI 模型
 export interface ProformaInvoice {
+  customerName?: string
   currency?: string | null
   id: string
   piNo: string
@@ -36,6 +38,7 @@ export interface ProformaInvoice {
 // 将 Prisma 数据映射为前端兼容格式
 export function mapProformaInvoice(raw: ProformaInvoiceRaw): ProformaInvoice {
   return {
+    customerName: raw.customer?.companyName || '',
     id: raw.id,
     piNo: raw.piNo || '',
     currency: raw.currency?.trim().toUpperCase() || null,
@@ -60,7 +63,7 @@ export interface PiQuery {
 }
 
 // 获取 PI 列表
-async function getPiPage(params: PiQuery, requireSuccess = false) {
+export async function getPiPage(params: PiQuery, requireSuccess = true) {
   const res = await api.get<PaginatedData<ProformaInvoiceRaw>>('/pi', {
     page: params.page || 1,
     pageSize: params.pageSize || 50,
@@ -80,7 +83,7 @@ async function getPiPage(params: PiQuery, requireSuccess = false) {
 }
 
 export async function getPis(params: PiQuery = {}) {
-  return getPiPage(params)
+  return getPiPage(params, false)
 }
 
 export async function getConfirmedOrderPis(customerId: string) {
@@ -95,8 +98,15 @@ export async function getConfirmedOrderPis(customerId: string) {
 }
 
 // 获取单个 PI 详情
+export interface SavedPiDetail extends ProformaInvoiceRaw {
+  notes?: string | null
+  quoteRef?: string | null
+  issuedAt?: string | null
+  items?: PiItem[]
+}
+
 export async function getPiById(id: string) {
-  const res = await api.get<any>(`/pi/${id}`)
+  const res = await api.get<SavedPiDetail>(`/pi/${encodeURIComponent(id)}`)
   if (res.code === 0 && res.data) return res.data
   return null
 }
