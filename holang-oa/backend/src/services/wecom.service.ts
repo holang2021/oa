@@ -7,9 +7,10 @@
 // 2026-08-04 修正：原硬编码为已废弃的 1000078 旧 secret（40001 失效），
 //   现改为 1000081 的有效 secret；亦可经 .env 的 WECOM_CORPSECRET 覆盖。
 // ============================================================
+import { AppError } from '../middleware/errorHandler'
+
 const CORPID = process.env.WECOM_CORPID || 'wwe74343b7a90d201f'
-const CORPSECRET = process.env.WECOM_CORPSECRET
-if (!CORPSECRET) throw new Error('WECOM_CORPSECRET is not configured')
+const CORPSECRET = process.env.WECOM_CORPSECRET?.trim()
 const BASE = 'https://qyapi.weixin.qq.com/cgi-bin'
 
 interface TokenCache {
@@ -19,6 +20,10 @@ interface TokenCache {
 let tokenCache: TokenCache | null = null
 
 async function getAccessToken(): Promise<string> {
+  // 本机运行可不启用企微；只在调用通讯录能力时校验配置。
+  if (!CORPSECRET) {
+    throw new AppError('企微通讯录未配置，暂不可用（WECOM_CORPSECRET）', 503)
+  }
   const now = Date.now()
   if (tokenCache && tokenCache.expireAt > now) {
     return tokenCache.token

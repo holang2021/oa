@@ -12,24 +12,28 @@
 import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
 import { PrismaClient } from '@prisma/client'
+import { AppError } from '../middleware/errorHandler'
 
 const prisma = new PrismaClient()
 
 // ── 企微配置 ──
 const CORPID = process.env.WECOM_CORPID || 'wwe74343b7a90d201f'
-const CORPSECRET = process.env.WECOM_CORPSECRET
-if (!CORPSECRET) throw new Error('WECOM_CORPSECRET is not configured')
 
 // AgentID 1000081 的 Secret（用于 OAuth 登录）
 // ⚠️ 真实 Secret 仅存于 gitignored 的 backend/.env（WECOM_OAUTH_SECRET），绝不写入代码
-const OAUTH_SECRET = process.env.WECOM_OAUTH_SECRET
-if (!OAUTH_SECRET) throw new Error('WECOM_OAUTH_SECRET is not configured')
+const OAUTH_SECRET = process.env.WECOM_OAUTH_SECRET?.trim()
 const AGENT_ID = 1000081
+
+function requireOAuthConfigured(): void {
+  if (!OAUTH_SECRET) {
+    throw new AppError('企微登录未配置，暂不可用（WECOM_OAUTH_SECRET）', 503)
+  }
+}
 
 // OAuth 回调地址
 const REDIRECT_URI = process.env.OAUTH_REDIRECT_URI || 'https://oa.holangchina.com/auth-callback.html'
 
-// JWT 配置（密钥缺失即启动失败，杜绝静默降级）
+// JWT 配置（密钥缺失即拒绝签发，杜绝静默降级）
 const JWT_SECRET = () => {
   const s = process.env.JWT_SECRET
   if (!s) throw new Error('JWT_SECRET is not configured')
@@ -47,6 +51,7 @@ interface TokenCache {
 let oauthTokenCache: TokenCache | null = null
 
 async function getOAuthAccessToken(): Promise<string> {
+  requireOAuthConfigured()
   const now = Date.now()
   if (oauthTokenCache && oauthTokenCache.expireAt > now) {
     return oauthTokenCache.token
@@ -64,6 +69,7 @@ async function getOAuthAccessToken(): Promise<string> {
 
 // ── 生成 OAuth 授权 URL ──
 export function buildOAuthUrl(state?: string): string {
+  requireOAuthConfigured()
   const s = state || crypto.randomBytes(16).toString('hex')
   const redirect = encodeURIComponent(REDIRECT_URI)
   // scope: snsapi_base 只获取 UserID（免用户确认）
