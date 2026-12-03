@@ -184,7 +184,12 @@ export default function ExportDocForm() {
       totalNW: sumNW(form.items),
       totalGW: sumGW(form.items),
     }
-    saveExportDoc(next)
+    try {
+      saveExportDoc(next)
+    } catch {
+      setNotice({ type: 'error', text: '草稿未保存，请勿关闭页面。请检查浏览器存储权限、可用空间或原草稿状态后重试。' })
+      return
+    }
     setForm(next)
     setNotice({ type: 'ok', text: `${kind} 已保存：${next.code}（草稿存于本机浏览器）` })
     nav('/export/export-docs')

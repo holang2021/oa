@@ -136,12 +136,16 @@ export function emptyDoc(kind: ExportDocKind): ExportDoc {
 
 // ---- 本地草稿读写（与项目既有 store 同范式；不碰后端）----
 
+function readDrafts(): ExportDoc[] {
+  const raw = localStorage.getItem(STORAGE_KEY)
+  if (raw === null) return []
+  const list = JSON.parse(raw)
+  if (!Array.isArray(list)) throw new Error('无法读取原有单证草稿')
+  return list
+}
+
 export function getExportDocs(): ExportDoc[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    const list = raw ? JSON.parse(raw) : []
-    return Array.isArray(list) ? list : []
-  } catch { return [] }
+  try { return readDrafts() } catch { return [] }
 }
 
 export function getExportDocById(id: string): ExportDoc | undefined {
@@ -150,11 +154,11 @@ export function getExportDocById(id: string): ExportDoc | undefined {
 
 export function saveExportDoc(doc: ExportDoc): ExportDoc {
   const next = { ...doc, updatedAt: new Date().toISOString() }
-  const list = getExportDocs()
+  const list = readDrafts()
   const idx = list.findIndex(d => d.id === doc.id)
   if (idx >= 0) list[idx] = next
   else list.unshift(next)
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)) } catch { /* 配额满时静默降级 */ }
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
   return next
 }
 
