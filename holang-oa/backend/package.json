@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
+    "test:local-runtime": "node scripts/tests/local-runtime-startup.cjs",
     "start:prod": "node dist/index.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
@@ -70,3 +71,4 @@
     "node": ">=18.0.0"
   }
 }
+

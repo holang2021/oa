@@ -5,6 +5,7 @@ import { AuthRequest } from '../middleware/auth';
 import * as wecomService from '../services/wecom.service';
 import { mapWecomUserToRole } from '../services/rbac-sync.service';
 import { syncDirectoryReporting } from '../services/reporting-line.service';
+import { AppError } from '../middleware/errorHandler';
 
 const prisma = new PrismaClient();
 
@@ -104,6 +105,7 @@ export const syncDepartments = async (req: AuthRequest, res: Response, next: Nex
       data: { departments: departments.length, created, updated, disabled, passwordReset, total: list.length },
     });
   } catch (error: any) {
+    if (error instanceof AppError) return next(error);
     res.status(502).json({ code: -1, message: '企微通讯录同步失败: ' + error.message, data: null });
   }
 };
@@ -133,6 +135,7 @@ export const getContacts = async (req: AuthRequest, res: Response, next: NextFun
     const { list, departments } = await wecomService.getContacts();
     res.json({ code: 0, message: '获取成功', data: { list, departments } });
   } catch (error: any) {
+    if (error instanceof AppError) return next(error);
     res.status(502).json({ code: -1, message: '企微通讯录获取失败: ' + error.message, data: null });
   }
 };
