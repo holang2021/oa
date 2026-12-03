@@ -21,7 +21,7 @@
 1. 在 `SYSTEM_BUILD_WORKSPACE.md` 指定的唯一工作区核实 Git 根目录、分支、HEAD 和本地修改；安全获取合并结果，保留用户未提交工作，禁止强制清理或覆盖。
 2. 使用 Node 24.x。只核实独立运行目录的配置/数据库存在及数据库路径一致，不输出密钥或首次管理员交接文件。已有运行库不重跑初始化；发现缺失或不完整状态先具体定位。
 3. 在 `holang-oa/backend` 执行 `npm run build -- --pretty false`。确认 `holang-oa/packages/oa/dist` 对应当前已验前端；无法确认版本或缺资源时，在 `packages/oa` 执行 `npm run build`。
-4. 先识别 3001 的现有监听进程；若已运行，确认属于本 OA 后按其控制方式正常重启，不盲杀端口或全部 Node 进程。使用现有 `F:\\HOLANG_OA_RUNTIME\\start-oa.cmd`，无需另启 Vite。
+4. 先识别 3001 的现有监听进程；若已运行，确认属于本 OA 后按其控制方式正常重启，不盲杀端口或全部 Node 进程。使用现有 `F:\HOLANG_OA_RUNTIME\start-oa.cmd`，无需另启 Vite。
 5. 验证本机 `/health`、登录页及其 JS/CSS、普通账号/首次改密入口；核实当天实际局域网 IP，再由公司另一客户端验证访问。历史地址 `192.168.3.157` 不等于已验证的当前地址。
 6. 数据库路径确认后，用既有 `local-runtime-backup.cjs --verify-restore` 做一次备份与独立临时恢复校验，记录结果；不覆盖运行库。完成后把实际版本、地址和验收结果写回本接力单。
 
