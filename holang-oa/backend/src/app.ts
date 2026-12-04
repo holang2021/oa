@@ -50,6 +50,9 @@ import { requestContext } from './middleware/requestContext';
 import { auditMiddleware } from './middleware/audit';
 
 const app: Express = express();
+if (process.env.OA_TRUST_LOOPBACK_PROXY === '1' && process.env.OA_BIND_HOST === '127.0.0.1') {
+  app.set('trust proxy', 'loopback');
+}
 
 // Security middleware
 // 注意：本系统当前以纯 HTTP 部署在局域网(本机常驻过渡)，helmet 默认 CSP 含

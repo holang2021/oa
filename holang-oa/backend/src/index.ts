@@ -7,7 +7,7 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 import app from './app';
 import { PrismaClient } from '@prisma/client';
 
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT || 3000);
 
 // Initialize Prisma Client
 export const prisma = new PrismaClient({
@@ -28,7 +28,7 @@ process.on('SIGTERM', async () => {
 });
 
 // Start server
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, process.env.OA_BIND_HOST || undefined, () => {
   console.log(`🚀 HOLANG CRM Backend Server running on port ${PORT}`);
   console.log(`📝 API Documentation: http://localhost:${PORT}/api/v1`);
   console.log(`🌍 Environment: ${process.env.NODE_ENV || 'development'}`);

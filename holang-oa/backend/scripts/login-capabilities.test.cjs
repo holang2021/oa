@@ -8,6 +8,15 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { test } = require('node:test')
 const express = require('express')
 const puppeteer = require('puppeteer')
+const { runtimeEnvironment } = require('./local-runtime-start.cjs')
+
+test('独立运行版只接受本机明确配置的企微能力', () => {
+  const inherited = { WECOM_OAUTH_SECRET:'synthetic-inherited', WECOM_CORPSECRET:'synthetic-other' }
+  const disabled = runtimeEnvironment('PORT=3001', inherited)
+  assert.equal(disabled.WECOM_OAUTH_SECRET, '')
+  assert.equal(disabled.WECOM_CORPSECRET, '')
+  assert.equal(runtimeEnvironment('WECOM_OAUTH_SECRET=synthetic-runtime', inherited).WECOM_OAUTH_SECRET, 'synthetic-runtime')
+})
 
 test('登录页按公开能力显示企微，401 不刷新；回调遵守同源脚本策略', async context => {
   const front = path.resolve(__dirname, '../../packages/oa')
