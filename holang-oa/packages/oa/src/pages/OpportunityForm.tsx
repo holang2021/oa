@@ -4,6 +4,8 @@ import { ArrowLeft, Save } from 'lucide-react'
 import { getCustomerById, getCustomers } from '../services/customerService'
 import { getProducts, type Product } from '../services/productService'
 import { getOpportunityById } from '../services/opportunityService'
+import { getContacts, type Contact } from '../services/contactService'
+import QuickAddContactSelect from '../components/QuickAddContactSelect'
 import { useAuth } from '../contexts/AuthContext'
 import api from '../services/api'
 
@@ -21,6 +23,8 @@ export default function OpportunityForm() {
   const safeReturnTo = returnTo.startsWith(`${basePath}/`) ? returnTo : `${basePath}/opportunities`
   const [customerList, setCustomerList] = useState<{ id: string; name: string; code: string }[]>([])
   const [productList, setProductList] = useState<Product[]>([])
+  // 客户联系人：按当前客户过滤，供「选择或新建」（复用 QuickAddContactSelect）
+  const [contactList, setContactList] = useState<Contact[]>([])
   const [saving, setSaving] = useState(false)
 
   const [form, setForm] = useState({
@@ -35,7 +39,6 @@ export default function OpportunityForm() {
     products: [] as string[],
     code: '',
     acquiredAt: new Date().toISOString().split('T')[0],
-    milestone: '',
     loseReason: '',
     collaborators: [] as string[],
     // 伙伴云补充字段
@@ -67,6 +70,16 @@ export default function OpportunityForm() {
     getProducts({ pageSize: 500 }).then(res => setProductList(res.list)).catch(() => setProductList([]))
   }, [])
 
+  // 按所属客户拉取联系人（可选）；客户切换时清空已选联系人，避免把 A 客户的联系人挂到 B 客户商机上。
+  useEffect(() => {
+    if (!form.customerId) { setContactList([]); return }
+    let active = true
+    getContacts({ customerId: form.customerId, pageSize: 500 }).then(res => {
+      if (active) setContactList(res.list || [])
+    }).catch(() => { if (active) setContactList([]) })
+    return () => { active = false }
+  }, [form.customerId])
+
   useEffect(() => {
     if (id) {
       getOpportunityById(id).then(opp => {
@@ -93,7 +106,7 @@ export default function OpportunityForm() {
           products: opp.productIntents?.map(item => item.productId).filter(Boolean) || [],
           remark: opp.description || '',
           competitorInfo: opp.competitorInfo || '',
-          customerContactId: '',
+          customerContactId: opp.customerContactId || '',
         }))
       }).catch(() => {})
     } else {
@@ -154,7 +167,6 @@ export default function OpportunityForm() {
   }
 
   const stageOptions = ['初步接洽', '需求确认', '方案报价', '商务谈判', '合同签订', '赢单', '输单']
-  const milestoneOptions = ['初步交流', '需求沟通', '方案报价', '谈判审核', '赢单', '输单取消']
   const loseReasonOptions = ['客户需求消失', '价格不满足期望', '产品不匹配需求', '竞争对手赢单', '其他']
   const timeoutOptions = ['未超时', '已超时']
 
@@ -180,14 +192,25 @@ export default function OpportunityForm() {
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">所属客户 <span className="text-red-500">*</span></label>
-            <select value={form.customerId} onChange={e => update('customerId', e.target.value)} className="input text-sm">
+            <select value={form.customerId} onChange={e => { update('customerId', e.target.value); update('customerContactId', '') }} className="input text-sm">
               <option value="">请选择客户</option>
               {customerList.map(c => <option key={c.id} value={c.id}>{c.name}{c.code ? `（${c.code}）` : ''}</option>)}
             </select>
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">客户联系人</label>
-            <input type="text" value={form.customerContactId} onChange={e => update('customerContactId', e.target.value)} className="input text-sm" placeholder="请输入联系人姓名" />
+            <QuickAddContactSelect
+              customerId={form.customerId}
+              value={form.customerContactId}
+              onChange={v => update('customerContactId', v)}
+              contacts={contactList}
+              onContactCreated={c => {
+                setContactList(prev => [c, ...prev])
+                update('customerContactId', c.id)
+              }}
+              placeholder={form.customerId ? '选择联系人，或「＋ 新增联系人」' : '请先选择所属客户'}
+              className="input text-sm"
+            />
           </div>
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">商机获取日期 <span className="text-red-500">*</span></label>
@@ -212,13 +235,6 @@ export default function OpportunityForm() {
       <div className="card space-y-4">
         <h3 className="text-sm font-semibold text-gray-700">商机阶段</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">商机里程碑 <span className="text-red-500">*</span></label>
-            <select value={form.milestone} onChange={e => update('milestone', e.target.value)} className="input text-sm">
-              <option value="">请选择</option>
-              {milestoneOptions.map(s => <option key={s} value={s}>{s}</option>)}
-            </select>
-          </div>
           <div>
             <label className="block text-xs font-medium text-gray-500 mb-1">商机阶段 <span className="text-red-500">*</span></label>
             <select value={form.stage} onChange={e => update('stage', e.target.value)} className="input text-sm">

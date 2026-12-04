@@ -85,7 +85,7 @@ export default function QuickAddContactSelect({
   }
 
   const handleSave = async () => {
-    if (!draft.name.trim()) return
+    if (!draft.name.trim() || !customerId) return
     setSaving(true)
     try {
       const ct = await createContact(customerId, {
@@ -121,9 +121,17 @@ export default function QuickAddContactSelect({
         className={className || 'input text-sm'}
       >
         <option value="">{placeholder}</option>
-        <option value={NEW_SENTINEL} className="font-medium text-brand-600">
-          ＋ 新增联系人…
-        </option>
+        {customerId ? (
+          <option value={NEW_SENTINEL} className="font-medium text-brand-600">
+            ＋ 新增联系人…
+          </option>
+        ) : (
+          <option value="__NEED_CUSTOMER__" disabled>＋ 新增联系人（请先选客户）</option>
+        )}
+        {/* 历史兜底：老数据可能存了姓名而非 id，或联系人已离职不在列表里——保留为只读选项，绝不静默丢值 */}
+        {value && !contacts.some(c => c.id === value) && (
+          <option key={value} value={value}>{value}（历史记录）</option>
+        )}
         {contacts.map((c) => (
           <option key={c.id} value={c.id}>
             {c.name}
