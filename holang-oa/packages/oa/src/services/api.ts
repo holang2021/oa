@@ -122,7 +122,7 @@ async function request<T = any>(
   } catch (error: any) {
     // 网络错误
     if (error.name === 'TypeError' && error.message === 'Failed to fetch') {
-      return { code: 0, message: '无法连接到服务器，请确认服务已启动', data: null as any }
+      return { code: 503, message: '无法连接到服务器，请确认服务已启动', data: null as any }
     }
     return { code: 500, message: error.message || '网络请求失败', data: null as any }
   }

@@ -1,4 +1,4 @@
-import { useState, FormEvent } from 'react'
+import { useEffect, useState, FormEvent } from 'react'
 import { User, Lock, Eye, EyeOff, Loader2 } from 'lucide-react'
 import { useI18n } from '../i18n/I18nContext'
 import { login, forceChangePassword, getWecomOAuthUrl } from '../services/authService'
@@ -14,6 +14,15 @@ export default function Login({ onLogin }: Props) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [wecomEnabled, setWecomEnabled] = useState(false)
+  useEffect(() => {
+    const request = new AbortController()
+    fetch('/api/v1/auth/capabilities', { signal: request.signal, cache: 'no-store' })
+      .then(async response => response.ok && (await response.json())?.wecomEnabled === true)
+      .then(enabled => { if (!request.signal.aborted) setWecomEnabled(enabled) })
+      .catch(() => {})
+    return () => request.abort()
+  }, [])
 
   // 首次登录强制改密流程
   const [mode, setMode] = useState<'login' | 'change'>('login')
@@ -159,7 +168,7 @@ export default function Login({ onLogin }: Props) {
                   {loading ? '登录中...' : t('login.submit')}
                 </button>
 
-                {/* 企微登录分隔线 */}
+                {wecomEnabled && <>
                 <div className="relative my-4">
                   <div className="absolute inset-0 flex items-center">
                     <div className="w-full border-t border-gray-200"></div>
@@ -171,9 +180,8 @@ export default function Login({ onLogin }: Props) {
 
                 {/* 企微扫码登录 */}
                 <button type="button" onClick={() => {
-                  localStorage.setItem('wecom_oauth_state', 'pending')
                   getWecomOAuthUrl().then(res => {
-                    if (res.code === 0 && res.data?.url) {
+                    if (res.code === 0 && res.data?.url && res.data.state) {
                       // 保存 state 用于回调校验
                       localStorage.setItem('wecom_oauth_state', res.data.state)
                       window.location.href = res.data.url
@@ -190,6 +198,7 @@ export default function Login({ onLogin }: Props) {
                   </svg>
                   使用企业微信登录
                 </button>
+                </>}
               </form>
             </>
           )}

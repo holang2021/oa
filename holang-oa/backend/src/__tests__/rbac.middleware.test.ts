@@ -1,7 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { authorize, requireExporter, authorizeResource, filterByUser } from '../middleware/rbac';
 import { enforceSalesTypeScope } from '../middleware/salesType';
 import { ROLES } from '../constants/roles';
+
+vi.mock('../services/rbac-menu.service', () => ({
+  getAccountMenuRole: async () => ({ actionPermissions: ['export'] }),
+}));
 
 function mockReq(user: any) {
   return { user, query: {}, path: '/api/v1/x', originalUrl: '/api/v1/x' } as any;
@@ -50,9 +54,9 @@ describe('D1 rbac 中间件单元', () => {
     expect((next as any).called).toBe(true);
   });
 
-  it('requireExporter: 仅 ADMIN/FINANCE 放行', () => {
+  it('requireExporter: 仅 ADMIN/FINANCE 放行', async () => {
     resetNext();
-    requireExporter(mockReq({ id: '1', role: ROLES.FINANCE }), mockRes(), next);
+    await requireExporter(mockReq({ id: '1', role: ROLES.FINANCE }), mockRes(), next);
     expect((next as any).called).toBe(true);
 
     resetNext();

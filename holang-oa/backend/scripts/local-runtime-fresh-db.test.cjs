@@ -28,8 +28,20 @@ test('新装 SQLite：A/B/C 与既有定义相符，PI 可保存重开，既有�
   process.env.HOLANG_OA_RUNTIME_DIR = dir;
   process.env.DATABASE_URL = 'file:' + file.replaceAll('\\', '/');
   process.env.NODE_ENV = 'test';
-  const { initDatabase } = require('./local-runtime-init.cjs');
+  const { initDatabase, applyCrmSchema } = require('./local-runtime-init.cjs');
   assert.deepEqual(initDatabase(file), { created: true });
+  const upgraded = new DatabaseSync(file);
+  try {
+    for (const name of ['export_docs', 'rbac_menu_config']) {
+      assert.ok(upgraded.prepare('SELECT 1 FROM sqlite_master WHERE type=? AND name=?').get('table', name));
+    }
+    upgraded.exec('BEGIN IMMEDIATE');
+    applyCrmSchema(upgraded);
+    assert.equal(upgraded.prepare('SELECT total_changes() AS n').get().n, 0);
+    upgraded.exec('COMMIT');
+  } finally {
+    upgraded.close();
+  }
   require('tsx/cjs');
   const { prisma } = require('../src/config/database.ts');
   try {

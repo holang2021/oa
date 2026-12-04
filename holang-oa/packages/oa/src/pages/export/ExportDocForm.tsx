@@ -4,7 +4,7 @@ import { ArrowLeft, Save, FileText, Plus, Trash2, Download } from 'lucide-react'
 import { usePrintPreview } from '../../components/PrintPreview'
 import { getCustomers } from '../../services/customerService'
 import { getPis, getPiById } from '../../services/piService'
-import { proformaInvoices } from '../../data/mockData'
+import { loadDoc, saveDoc } from '../../services/exportDocApi'
 import {
   initCurrencies, getActiveCurrencies, getCurrencyById, convertToCNY, type Currency,
 } from '../../services/currencyStore'
@@ -12,7 +12,7 @@ import { initBankAccounts, buildBankPrintData } from '../../services/bankAccount
 import { FIELD_INPUT, CELL_INPUT, CELL_INPUT_RIGHT, TEXTAREA_INPUT, FIELD_LABEL, money } from '../../services/formTokens'
 import {
   type ExportDoc, type ExportDocKind, type ExportDocItem, type PiSource,
-  emptyDoc, emptyItem, getExportDocById, saveExportDoc, nextDocCode,
+  emptyDoc, emptyItem,
   initDocFromPi, sumAmount, sumNW, sumGW, defaultAmountInWords,
   buildCiPrintData, buildPlPrintData, EXPORT_DOC_STATUS,
 } from '../../services/exportDocStore'
@@ -35,24 +35,36 @@ const INCOTERM_OPTIONS = ['FOB', 'CIF', 'CFR', 'EXW', 'DDP']
 export default function ExportDocForm() {
   const { kind: kindParam, id } = useParams()
   const kind: ExportDocKind = String(kindParam || '').toUpperCase() === 'PL' ? 'PL' : 'CI'
+  return <Editor key={kind + ':' + (id ?? '')} kind={kind} id={id} />
+}
+
+function Editor({ kind, id }: { kind: ExportDocKind; id?: string }) {
   const isCI = kind === 'CI'
   const nav = useNavigate()
   const { openPreview, PrintPreviewComponent } = usePrintPreview()
 
-  const [form, setForm] = useState<ExportDoc>(() => {
-    if (id) return getExportDocById(id) || emptyDoc(kind)
-    return emptyDoc(kind)
-  })
+  const [form, setForm] = useState<ExportDoc>(() => emptyDoc(kind))
+  const [loaded, setLoaded] = useState(!id)
+  const [loadError, setLoadError] = useState('')
+  const [issued, setIssued] = useState(false)
+  useEffect(() => {
+    if (!id) return
+    let live = true
+    loadDoc(id).then(doc => {
+      if (doc.id !== id || doc.kind !== kind) throw new Error('单据类型不符')
+      if (live) { setForm(doc); setIssued(doc.status === 'ISSUED'); setLoaded(true) }
+    }).catch(err => { if (live) setLoadError(err.message) })
+    return () => { live = false }
+  }, [id, kind])
   const [customers, setCustomers] = useState<any[]>([])
   const [currencyList, setCurrencyList] = useState<Currency[]>(getActiveCurrencies())
   const [piSources, setPiSources] = useState<PiSource[]>([])
-  const [piIsDemo, setPiIsDemo] = useState(false)
   const [selectedPiId, setSelectedPiId] = useState('')
   const [saving, setSaving] = useState(false)
   // 页内提示条：不用 alert/confirm（内嵌预览面板会静默拦截弹窗，导致「带出/保存」看起来没反应）
   const [notice, setNotice] = useState<{ type: 'error' | 'ok'; text: string } | null>(null)
 
-  const isFrozen = form.status === 'ISSUED'
+  const isFrozen = issued
   const activeCurrency = useMemo(() => getCurrencyById(form.currency), [form.currency, currencyList])
   const cnyReference = useMemo(() => convertToCNY(form.totalAmount, form.currency), [form.totalAmount, form.currency])
 
@@ -64,28 +76,9 @@ export default function ExportDocForm() {
       if (alive) setCurrencyList(getActiveCurrencies())
     })()
     getCustomers().then(res => { if (alive) setCustomers(res?.list || []) }).catch(() => {})
-    // 从 PI 带出的数据源：优先真实 PI（后端 /pi），后端离线时退回示例 PI 并明确标注，
-    // 且示例 PI 只带出基本信息、不编造明细（LOCKED 第 2 条证据优先级）。
-    ;(async () => {
-      try {
-        const r = await getPis({ salesType: 'EXTERNAL' })
-        if (alive && r.list && r.list.length) {
-          setPiSources(r.list.map(p => ({
-            id: p.id, piNo: p.piNo, customerId: p.customerId || '',
-            amount: p.amount, issueDate: p.issueDate, currency: (p as any).currency || '',
-          })))
-          return
-        }
-      } catch { /* 后端离线 */ }
-      if (alive) {
-        setPiIsDemo(true)
-        setPiSources(proformaInvoices.map(p => ({
-          id: p.id, piNo: p.piCode, customerId: p.customerId, customerName: p.customerName,
-          amount: p.totalAmount, currency: p.currency, piDate: p.piDate,
-          notes: '', items: [],
-        })))
-      }
-    })()
+    getPis({ salesType: 'EXTERNAL' }).then(result => {
+      if (alive) setPiSources(result.list.map(pi => ({ ...pi, customerId: pi.customerId || '', currency: pi.currency || '' })))
+    }).catch(() => {})
     return () => { alive = false }
   }, [])
 
@@ -93,7 +86,7 @@ export default function ExportDocForm() {
   useEffect(() => {
     if (isFrozen) return
     const auto = sumAmount(form.items)
-    if (auto > 0 && Math.abs(auto - (Number(form.totalAmount) || 0)) > 0.009) {
+    if (Math.abs(auto - (Number(form.totalAmount) || 0)) > 0.009) {
       setForm(prev => ({ ...prev, totalAmount: auto }))
     }
   }, [form.items, isFrozen])
@@ -121,24 +114,20 @@ export default function ExportDocForm() {
   const handleImportPi = async () => {
     const picked = piSources.find(p => p.id === selectedPiId)
     if (!picked) { setNotice({ type: 'error', text: '请先在「从 PI 带出」下拉里选择一张 PI，再点「带出」' }); return }
-    let source: PiSource = picked
-    if (!piIsDemo) {
-      try {
-        const detail: any = await getPiById(picked.id)
-        if (detail) {
-          let items: any[] = Array.isArray(detail.items) ? detail.items : []
-          if (!items.length && typeof detail.items_json === 'string') {
-            try { items = JSON.parse(detail.items_json) } catch { items = [] }
-          }
-          source = { ...picked, ...detail, notes: detail.notes || '', items }
-        }
-      } catch { /* 详情取不到时仍可用列表基本信息初始化 */ }
-    }
+    let source: PiSource
+    let detailCustomer
+    try {
+      const detail = await getPiById(picked.id)
+      if (!detail) throw new Error('PI 读取失败')
+      detailCustomer = detail.customer
+      source = { ...picked, piNo: detail.piNo ?? picked.piNo, notes: detail.notes ?? '', customerId: detail.customerId ?? picked.customerId,
+        currency: detail.currency ?? picked.currency, items: detail.items ?? [] }
+    } catch { setNotice({ type: 'error', text: '未能读取来源 PI，未修改表单。' }); return }
     // 买方抬头来源（两级兜底）：
     //   ① PI 详情自带的 customer 对象（跟单据一起返回，不受本页客户列表数据权限影响）
     //   ② 本页已加载的客户资料（销售看自己客户时可用）
     // notes 里已存的本单据最终事实优先（initDocFromPi 内处理）；带出后可自由改、不回写客户资料。
-    const dc: any = (source as any).customer || {}
+    const dc = detailCustomer || {}
     const lc: any = customers.find(x => x.id === (source.customerId || picked.customerId)) || {}
     const c: any = { ...lc, ...dc }
     source = {
@@ -150,20 +139,27 @@ export default function ExportDocForm() {
       buyerEmail: c.contactEmail || c.contacts?.[0]?.email || '',
     }
     const seeded = initDocFromPi(kind, source)
-    setForm(prev => ({ ...seeded, id: prev.id, kind, createdAt: prev.createdAt }))
+    setForm(prev => ({ ...seeded, id: prev.id, kind, code: prev.code, revision: prev.revision, createdAt: prev.createdAt }))
     setNotice({ type: 'ok', text: `已从 ${picked.piNo || picked.id} 带出（覆盖了已填内容）；本单据独立保存，改动不回写 PI。买方抬头带出后可自由改。` })
   }
 
-  const handleExportPdf = () => {
+  const handleExportPdf = async () => {
+    try {
+      if (id) {
+        const current = await loadDoc(id)
+        if (current.revision !== form.revision) throw new Error('单据已更新，请重新打开后预览。')
+      }
+      if (isCI) await Promise.all([initBankAccounts(true), initCurrencies()])
+    } catch (err) { setNotice({ type: 'error', text: (err as Error).message }); return }
     if (isCI) {
-      const symbol = activeCurrency?.symbol || ''
+      const symbol = getCurrencyById(form.currency)?.symbol || ''
       openPreview('tpl-ci-print', buildCiPrintData(form, symbol, buildBankPrintData(form.currency)))
     } else {
       openPreview('tpl-pl-print', buildPlPrintData(form))
     }
   }
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!form.customerId) { setNotice({ type: 'error', text: '请先在「客户信息」选择客户（仅外销客户可选）' }); return }
     const hasItem = form.items.some(it => (it.name || '').trim() !== '')
     if (!hasItem) { setNotice({ type: 'error', text: '请至少填写一行商品明细（品名不能为空）' }); return }
@@ -179,30 +175,29 @@ export default function ExportDocForm() {
     const next: ExportDoc = {
       ...form,
       kind,
-      code: form.code || nextDocCode(kind),
+
       amountInWords: isCI ? (form.amountInWords || defaultAmountInWords(form.totalAmount, form.currency)) : '',
       totalNW: sumNW(form.items),
       totalGW: sumGW(form.items),
     }
+    setSaving(true)
     try {
-      saveExportDoc(next)
-    } catch {
-      setNotice({ type: 'error', text: '草稿未保存，请勿关闭页面。请检查浏览器存储权限、可用空间或原草稿状态后重试。' })
-      return
-    }
-    setForm(next)
-    setNotice({ type: 'ok', text: `${kind} 已保存：${next.code}（草稿存于本机浏览器）` })
-    nav('/export/export-docs')
+      await saveDoc(next, id)
+      nav('/export/export-docs?kind=' + kind)
+    } catch (err) {
+      setNotice({ type: 'error', text: '未确认保存，请勿关闭页面。' + (err as Error).message })
+    } finally { setSaving(false) }
   }
 
   const symbol = activeCurrency?.symbol || ''
+  if (!loaded) return <div role="status">{loadError || '正在读取单据…'} <button onClick={() => nav('/export/export-docs?kind=' + kind)}>返回列表</button></div>
   const title = isCI ? '商业发票 CI' : '装箱单 PL'
 
   return (
     <div className="space-y-4">
       {PrintPreviewComponent}
       <div className="flex items-center gap-3">
-        <button onClick={() => nav('/export/export-docs')} className="btn btn-outline text-sm"><ArrowLeft size={14} />返回</button>
+        <button onClick={() => nav('/export/export-docs?kind=' + kind)} className="btn btn-outline text-sm"><ArrowLeft size={14} />返回</button>
         <h2 className="text-lg font-semibold">{id ? `编辑 ${title} ${form.code}` : `新建 ${title}`}</h2>
         <div className="ml-auto" />
         <button onClick={handleSave} disabled={saving || isFrozen} className="btn btn-primary text-sm">
@@ -227,7 +222,7 @@ export default function ExportDocForm() {
 
       {isFrozen && (
         <div className="text-[13px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-3 py-2">
-          该单据已签发，最终交易事实已冻结；如需修改请先把状态改回草稿。
+          该单据已签发，最终交易事实已冻结；不可修改。
         </div>
       )}
 
@@ -259,7 +254,7 @@ export default function ExportDocForm() {
             </div>
             <div>
               <label className={FIELD_LABEL}>状态</label>
-              <select value={form.status} onChange={e => update('status', e.target.value as any)} className={FIELD_INPUT}>
+              <select value={form.status} disabled={isFrozen} onChange={e => update('status', e.target.value as any)} className={FIELD_INPUT}>
                 {STATUS_OPTIONS.map(s => <option key={s} value={s}>{EXPORT_DOC_STATUS[s as keyof typeof EXPORT_DOC_STATUS]}</option>)}
               </select>
             </div>
@@ -270,10 +265,10 @@ export default function ExportDocForm() {
           <h3 className="font-medium text-sm">客户信息</h3>
           <div>
             <label className={FIELD_LABEL}>客户（外销）<span className="text-red-500">*</span></label>
-            <select value={form.customerId} disabled={isFrozen} onChange={e => {
+            <select value={form.customerId} disabled={isFrozen || !!id} onChange={e => {
               const c: any = customers.find(x => x.id === e.target.value) || {}
               setForm(prev => ({
-                ...prev, customerId: e.target.value,
+                ...prev, customerId: e.target.value, sourcePiId: '', sourcePiNo: '',
                 customerName: c.companyName || c.name || '',
                 buyerName: c.companyName || c.name || '',
                 buyerAddress: [c.address, c.addressDetail].filter(Boolean).join(' ').trim() || prev.buyerAddress,
@@ -283,6 +278,8 @@ export default function ExportDocForm() {
               }))
             }} className={FIELD_INPUT}>
               <option value="">请选择客户</option>
+              {form.customerId && !customers.some(c => c.id === form.customerId) &&
+                <option value={form.customerId}>{form.customerName || form.buyerName || form.customerId}</option>}
               {customers.filter(c => (c.salesType || '').toUpperCase() === 'EXTERNAL').map(c => (
                 <option key={c.id} value={c.id}>{c.companyName || c.name}</option>
               ))}
@@ -294,7 +291,7 @@ export default function ExportDocForm() {
             <div className="flex gap-[8px]">
               <select value={selectedPiId} onChange={e => setSelectedPiId(e.target.value)} className={FIELD_INPUT}>
                 <option value="">选择 PI</option>
-                {piSources.map(p => <option key={p.id} value={p.id}>{p.piNo || p.id}</option>)}
+                {piSources.filter(p => !id || p.customerId === form.customerId).map(p => <option key={p.id} value={p.id}>{p.piNo || p.id}</option>)}
               </select>
               <button type="button" onClick={handleImportPi} disabled={isFrozen}
                 className="btn btn-outline text-[13px] whitespace-nowrap" title="一次性带出买方抬头、单据头、商品明细与条款，会覆盖当前已填内容；带出后可自由改，不回写 PI">
@@ -302,9 +299,7 @@ export default function ExportDocForm() {
               </button>
             </div>
             <div className="text-[13px] text-gray-400 mt-1">
-              {piIsDemo
-                ? '当前为示例 PI（后端未连接）：只带出基本信息，明细请在下方录入，不会编造数据。'
-                : '点「带出」直接覆盖当前已填内容；带出只是一次性拷贝，之后 CI/PL 独立保存，改动不回写 PI。'}
+              点「带出」直接覆盖当前已填内容；之后 CI/PL 独立保存，改动不回写 PI。
             </div>
             {form.sourcePiNo && <div className="text-[13px] text-gray-500 mt-1">来源 PI：{form.sourcePiNo}（仅留痕，不强制同步）</div>}
           </div>

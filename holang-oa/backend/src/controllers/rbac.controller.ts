@@ -2,6 +2,7 @@
 // RBAC 控制器 —— 批次0 地基
 // 只接参 / 返响应；业务委托 rbac-sync.service / audit.service。
 // ============================================================
+import { getMenuRoles, getAccountMenuRole, validatePolicy, writeMenuRole } from '../services/rbac-menu.service';
 import { Response, NextFunction } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import {
@@ -13,9 +14,9 @@ import { createAuditLog } from '../repositories/audit-log.repository';
 import { resolveRole, deriveSalesType, listRolePermissions } from '../constants/roles';
 
 /** GET /rbac/roles —— 8 角色权限矩阵 */
-export const getRoles = async (_req: AuthRequest, res: Response, next: NextFunction) => {
+export const getRoles = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    return res.json({ code: 0, message: '获取成功', data: getRoleMatrix() });
+    return res.json({ code: 0, message: '获取成功', data: req.query.view === 'menus' ? await getMenuRoles() : getRoleMatrix() });
   } catch (error) {
     return next(error);
   }
@@ -25,6 +26,7 @@ export const getRoles = async (_req: AuthRequest, res: Response, next: NextFunct
 export const getMe = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const role = resolveRole(req.user.role);
+    const menuRole = await getAccountMenuRole(req.user.id);
     const salesType = deriveSalesType(role);
     const permissions = listRolePermissions().find((r) => r.role === role);
     return res.json({
@@ -35,7 +37,8 @@ export const getMe = async (req: AuthRequest, res: Response, next: NextFunction)
         name: req.user.name,
         role,
         salesType,
-        permissions,
+        permissions: { ...permissions, canExport: permissions.canExport && menuRole.actionPermissions.includes('export') },
+        menuRole,
       },
     });
   } catch (error) {
@@ -100,4 +103,12 @@ export const recordViewMode = async (req: AuthRequest, res: Response, next: Next
   } catch (error) {
     return next(error);
   }
+};
+
+export const saveMenu = async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const policy = validatePolicy(req.params.id, req.body);
+    if (!policy) return res.status(400).json({ code: 400, message: '角色配置无效或超过内置权限范围' });
+    return res.json({ code: 0, data: await writeMenuRole(req.params.id, policy) });
+  } catch (error) { return next(error); }
 };

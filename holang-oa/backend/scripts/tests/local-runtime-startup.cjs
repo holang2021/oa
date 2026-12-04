@@ -127,6 +127,7 @@ async function main() {
   db = new DatabaseSync(dbPath);
   db.exec(ddl);
   db.exec(fs.readFileSync(path.join(backendDir, 'sql/setup_config_tables.sql'), 'utf8'));
+  db.exec(fs.readFileSync(path.join(backendDir, 'sql/setup_rbac_menu.sql'), 'utf8'));
   const password = crypto.randomBytes(20).toString('hex');
   const passwordHash = await bcrypt.hash(password, 10);
   const insert = db.prepare('INSERT INTO users (id, name, email, password, role, isActive, must_change_password, wecomUserId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -139,6 +140,7 @@ async function main() {
   ]) insert.run(id, name, email, passwordHash, role, active, mustChange, wecomId, Date.now(), Date.now());
 
   const running = await startServer(distDir, env);
+  assert.deepEqual(await request(running.origin, '/auth/capabilities'), { status: 200, body: { wecomEnabled: false } });
   pass('compiled index starts and /health returns 200 without WeCom credentials');
   const login = (username, suppliedPassword = password) => request(running.origin, '/auth/login', { method: 'POST', body: { username, password: suppliedPassword } });
   const adminLogin = await login('Fixture Admin');

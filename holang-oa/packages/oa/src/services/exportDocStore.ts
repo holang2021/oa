@@ -1,5 +1,5 @@
 // ============================================================
-// 外销单证 CI（Commercial Invoice）/ PL（Packing List）草稿真源
+// 外销单证 CI（Commercial Invoice）/ PL（Packing List）表单与打印数据
 //
 // 刘总核心原则：同一个客户的 PI / CI / PL 数据互通 —— 三张单据共用同一组数据键
 //   buyerName / buyerAddress / buyerAttn / buyerTel / buyerEmail / buyerEin
@@ -9,10 +9,6 @@
 //   初始化 ≠ 永久引用 ≠ 强制同步 ≠ 不可改。此处从 PI 带出是一次性拷贝当下事实，
 //   sourcePiId 仅记录来源便于追溯，不是外键，不会反向改 PI，也不会被 PI 后续改动覆盖。
 //
-// 走法 B / 第 9 问：本轮**不新建 Model、不建表、不建 API**。草稿先落 localStorage，
-//   与 printTemplateStore / bankAccountStore / currencyStore 同范式，让销售当天就能在系统里
-//   开单、预览、打印，不用回 Word / Excel（销售体验硬约束）。
-//   上服务器多人共用属于下一步，需先确认持久化方案再动后端。
 // ============================================================
 
 export type ExportDocKind = 'CI' | 'PL'
@@ -77,6 +73,7 @@ export interface ExportDoc {
   packingNote: string
   status: ExportDocStatus
   createdAt: string
+  revision?: number
   updatedAt: string
 }
 
@@ -134,45 +131,11 @@ export function emptyDoc(kind: ExportDocKind): ExportDoc {
   }
 }
 
-// ---- 本地草稿读写（与项目既有 store 同范式；不碰后端）----
-
-function readDrafts(): ExportDoc[] {
-  const raw = localStorage.getItem(STORAGE_KEY)
-  if (raw === null) return []
-  const list = JSON.parse(raw)
-  if (!Array.isArray(list)) throw new Error('无法读取原有单证草稿')
-  return list
-}
-
-export function getExportDocs(): ExportDoc[] {
-  try { return readDrafts() } catch { return [] }
-}
-
-export function getExportDocById(id: string): ExportDoc | undefined {
-  return getExportDocs().find(d => d.id === id)
-}
-
-export function saveExportDoc(doc: ExportDoc): ExportDoc {
-  const next = { ...doc, updatedAt: new Date().toISOString() }
-  const list = readDrafts()
-  const idx = list.findIndex(d => d.id === doc.id)
-  if (idx >= 0) list[idx] = next
-  else list.unshift(next)
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
-  return next
-}
-
-export function deleteExportDoc(id: string): void {
+export function legacyDraftNotice(): string {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(getExportDocs().filter(d => d.id !== id)))
-  } catch { /* noop */ }
-}
-
-/** 单据编号：CI-2026-001 / PL-2026-001，按同类型已有数量递增，保存时才定号 */
-export function nextDocCode(kind: ExportDocKind): string {
-  const year = new Date().getFullYear()
-  const n = getExportDocs().filter(d => d.kind === kind).length + 1
-  return `${kind}-${year}-${String(n).padStart(3, '0')}`
+    return localStorage.getItem(STORAGE_KEY) !== null
+      ? '此浏览器保留旧版草稿。旧数据没有账号归属，未展示、上传或删除；请联系管理员核验后迁移。' : ''
+  } catch { return '无法检查本机旧草稿；未修改本机存储。' }
 }
 
 // ---- 从 PI 初始化：一次性拷贝，之后各单据独立维护自己的最终事实 ----

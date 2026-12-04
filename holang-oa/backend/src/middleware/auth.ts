@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt, { JwtPayload } from 'jsonwebtoken';
 import { PrismaClient } from '@prisma/client';
+import { enforceExternalWorkflowPolicy } from './rbac-menu';
 import { resolveRole, deriveSalesType, SalesType } from '../constants/roles';
 
 const prisma = new PrismaClient();
@@ -99,7 +100,7 @@ export const authenticate = async (
       salesType,
     };
 
-    next();
+    return enforceExternalWorkflowPolicy(req, res, next, user.role);
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {
       return res.status(401).json({

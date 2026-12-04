@@ -121,7 +121,7 @@ export async function confirmPi(id: string, ctx: ServiceContext) {
   return updated;
 }
 
-async function piReadScope(db: Prisma.TransactionClient, ctx: ServiceContext): Promise<Prisma.PiWhereInput> {
+export async function piReadScope(db: Prisma.TransactionClient, ctx: ServiceContext) {
   if (!ctx.userId?.trim() || !isCanonicalRole(ctx.role) || deriveSalesType(ctx.role) !== ctx.scope ||
       (ctx.scope !== 'EXTERNAL' && ctx.scope !== 'ALL')) {
     throw new AppError('无权读取外销 PI', 403);
@@ -143,7 +143,7 @@ async function piReadScope(db: Prisma.TransactionClient, ctx: ServiceContext): P
   };
   return { salesType: 'EXTERNAL', customer: { salesType: 'EXTERNAL', inPublicPool: false,
     OR: personal ? [assigned] : [assigned, { salesOwnerId: null, ownerId: { in: owners } }],
-  } };
+  } } satisfies Prisma.PiWhereInput;
 }
 
 export async function listPis(filter: piRepo.PiFilter, ctx: ServiceContext) {

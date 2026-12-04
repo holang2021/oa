@@ -2,8 +2,12 @@ import { Router } from 'express';
 import { authenticate } from '../middleware/auth';
 import { authorize } from '../middleware/rbac';
 import * as authController from '../controllers/auth.controller';
+import { isWecomLoginEnabled } from '../services/wecom-oauth.service';
 
 const router = Router();
+router.get('/capabilities', (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({ wecomEnabled: isWecomLoginEnabled() });
+});
 
 /**
  * @route   POST /api/v1/auth/login

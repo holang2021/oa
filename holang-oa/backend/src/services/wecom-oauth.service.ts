@@ -22,10 +22,14 @@ const CORPID = process.env.WECOM_CORPID || 'wwe74343b7a90d201f'
 // AgentID 1000081 的 Secret（用于 OAuth 登录）
 // ⚠️ 真实 Secret 仅存于 gitignored 的 backend/.env（WECOM_OAUTH_SECRET），绝不写入代码
 const OAUTH_SECRET = process.env.WECOM_OAUTH_SECRET?.trim()
-const AGENT_ID = 1000081
+const AGENT_ID = process.env.WECOM_AGENT_ID?.trim() || '1000081'
+
+export function isWecomLoginEnabled(): boolean {
+  return Boolean(OAUTH_SECRET)
+}
 
 function requireOAuthConfigured(): void {
-  if (!OAUTH_SECRET) {
+  if (!isWecomLoginEnabled()) {
     throw new AppError('企微登录未配置，暂不可用（WECOM_OAUTH_SECRET）', 503)
   }
 }
@@ -68,9 +72,15 @@ async function getOAuthAccessToken(): Promise<string> {
 }
 
 // ── 生成 OAuth 授权 URL ──
-export function buildOAuthUrl(state?: string): string {
+export function buildOAuthUrl(state?: string, desktop = false): string {
   requireOAuthConfigured()
   const s = state || crypto.randomBytes(16).toString('hex')
+  if (desktop) {
+    const query = new URLSearchParams({
+      login_type: 'CorpApp', appid: CORPID, agentid: AGENT_ID, redirect_uri: REDIRECT_URI, state: s,
+    })
+    return 'https://login.work.weixin.qq.com/wwlogin/sso/login?' + query
+  }
   const redirect = encodeURIComponent(REDIRECT_URI)
   // scope: snsapi_base 只获取 UserID（免用户确认）
   // scope: snsapi_privateinfo 获取敏感信息（需用户手动同意，且需在可见范围）

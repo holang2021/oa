@@ -40,6 +40,7 @@ async function main() {
   assert.equal(calls.length, 0, 'import must not make a network request');
   const hasDirectory = Boolean(process.env.WECOM_CORPSECRET?.trim());
   const hasOauth = Boolean(process.env.WECOM_OAUTH_SECRET?.trim());
+  assert.equal(oauth.isWecomLoginEnabled(), hasOauth);
   const unavailable = (error) => error.name === 'AppError' && error.statusCode === 503;
   const db = new DatabaseSync(process.env.OA_TEST_DB);
   const beforeUsers = db.prepare('SELECT COUNT(*) AS count FROM users').get().count;
@@ -66,6 +67,11 @@ async function main() {
     assert.equal(calls.length, beforeOAuthCalls, 'missing OAuth config must fail before fetch');
   } else {
     const authorizeUrl = new URL(oauth.buildOAuthUrl('fixture-state'));
+    const desktop = new URL(oauth.buildOAuthUrl('fixture-state', true));
+    assert.equal(desktop.origin, 'https://login.work.weixin.qq.com');
+    assert.equal(desktop.searchParams.get('login_type'), 'CorpApp');
+    assert.equal(desktop.searchParams.get('state'), 'fixture-state');
+    assert.equal(desktop.searchParams.get('redirect_uri'), authorizeUrl.searchParams.get('redirect_uri'));
     assert.equal(authorizeUrl.searchParams.get('state'), 'fixture-state');
     assert.equal(authorizeUrl.searchParams.get('appid'), 'fixture-corp');
     assert.equal(authorizeUrl.searchParams.get('redirect_uri'), 'https://example.invalid/callback');

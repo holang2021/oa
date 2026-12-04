@@ -31,4 +31,6 @@ router.get(
   rbacController.getAuditLogs
 );
 
+router.put('/roles/:id', authenticate, authorize([ROLES.ADMIN]), rbacController.saveMenu);
+
 export default router;

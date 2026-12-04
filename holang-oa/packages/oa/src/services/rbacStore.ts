@@ -1,56 +1,22 @@
 // ============================================================
 // RBAC 存储层
-// 角色 + 员工数据存到 localStorage
+// 菜单角色由服务端提供；本机员工资料不参与权限判定。
 // 支持企微通讯录同步（预留接口）
 // ============================================================
 
 import {
   Role,
   Employee,
-  DEFAULT_ROLES,
   DEFAULT_EMPLOYEES,
   ALL_MENU_PERMISSIONS,
+  DEFAULT_ROLES,
 } from '../types/rbac'
 
 import { getCurrentUser } from './authService'
 import { addTrashItem } from './trashStore'
 import { ADMIN_ONLY_PATHS, getViewMode } from './viewModeStore'
 
-// 后端 JWT/登录返回的 role 编码 → RBAC 角色 id 映射
-// 以「后端真实角色」为准，避免前端 mock 员工表未同步时角色解析失败
-const ROLE_CODE_MAP: Record<string, string> = {
-  ADMIN: 'admin',
-  ADMINISTRATOR: 'admin',
-  SUPER_ADMIN: 'admin',
-  ROOT: 'admin',
-  SALES_MANAGER: 'sales_manager',
-  SALESMANAGER: 'sales_manager',
-  // 真实销售角色（2026-10-07 模块归属铁律）：INTERNAL_SALES / EXTERNAL_SALES 是后端实际在用的角色编码，
-  // 缺失会让所有销售掉到 viewer 只读、整站不可用（2026-11-18 数字员工验收抓到）
-  INTERNAL_SALES: 'sales',
-  EXTERNAL_SALES: 'sales',
-  EXTERNAL_LEAD: 'sales_manager',
-  INTERNAL_LEAD: 'sales_manager',
-  MANAGER: 'sales_manager',
-  SALES: 'sales',
-  SALE: 'sales',
-  FINANCE: 'finance',
-  FINANCIAL: 'finance',
-  WAREHOUSE: 'warehouse',
-  WH: 'warehouse',
-  VIEWER: 'viewer',
-  GUEST: 'viewer',
-  READONLY: 'viewer',
-  READ_ONLY: 'viewer',
-  // 职能部门角色（2026-08-21 新增）
-  MARKETING: 'marketing',
-  TECHNOLOGY: 'technology',
-  PRODUCTION: 'production',
-  ADMINISTRATION: 'administration',
-  PROCUREMENT: 'procurement',
-  INTERNAL_SUPPORT: 'internal_support',
-  EXTERNAL_SUPPORT: 'external_support',
-}
+import { api } from './api'
 
 // 团队复用资产：对所有已登录用户可见（后端仍按角色管控写入/设置）
 const PUBLIC_PATHS = new Set<string>([
@@ -58,82 +24,39 @@ const PUBLIC_PATHS = new Set<string>([
   '/approvals/inbox',
 ])
 
-const ROLES_KEY = 'holang_rbac_roles'
 const EMPLOYEES_KEY = 'holang_rbac_employees'
+let current: { session: string; role: Role; code: string } | null = null
+let generation = 0
 
-// ============================================================
-// 角色 CRUD
-// ============================================================
-
-function loadRoles(): Role[] {
-  try {
-    const raw = localStorage.getItem(ROLES_KEY)
-    if (!raw) return [...DEFAULT_ROLES]
-    const saved = JSON.parse(raw) as Role[]
-    // 合并：如果 DEFAULT 有新增角色，补充进去
-    const merged = [...DEFAULT_ROLES]
-    for (const sv of saved) {
-      const idx = merged.findIndex((d) => d.id === sv.id)
-      if (idx !== -1) {
-        merged[idx] = { ...merged[idx], ...sv }
-        if (sv.id === 'sales') merged[idx].canCreateOwnExportDraft = sv.canCreateOwnExportDraft === true
-        if (sv.id === 'sales_manager') merged[idx].canReviewDirectExports = sv.canReviewDirectExports === true
-      } else {
-        merged.push(sv)
-      }
-    }
-    return merged
-  } catch {
-    return [...DEFAULT_ROLES]
-  }
+export function resetRole() {
+  generation++
+  current = null
 }
 
-function saveRoles(roles: Role[]) {
-  localStorage.setItem(ROLES_KEY, JSON.stringify(roles))
+export async function refreshCurrentRole() {
+  const request = ++generation
+  const session = localStorage.getItem('oa_token')
+  if (!session) throw new Error('未登录')
+  const res = await api.get<{ id: string; role: string; menuRole: Role }>('/rbac/me')
+  if (request !== generation || session !== localStorage.getItem('oa_token')) return
+  if (res.code !== 0 || !res.data?.menuRole || res.data.id !== getCurrentUser()?.id) throw new Error('读取角色权限失败')
+  current = { session, code: res.data.role, role: res.data.menuRole }
 }
 
-export function getAllRoles(): Role[] {
-  return loadRoles()
+export async function getAllRoles(): Promise<Role[]> {
+  const res = await api.get<Role[]>('/rbac/roles?view=menus')
+  if (res.code !== 0 || !Array.isArray(res.data)) throw new Error('读取角色列表失败')
+  return res.data
 }
 
-export function getRoleById(id: string): Role | undefined {
-  return loadRoles().find((r) => r.id === id)
+export async function updateRole(role: Role) {
+  const { menuPermissions, actionPermissions, canCreateOwnExportDraft, canReviewDirectExports } = role
+  const res = await api.put('/rbac/roles/' + encodeURIComponent(role.id), {
+    menuPermissions, actionPermissions, canCreateOwnExportDraft, canReviewDirectExports,
+  })
+  if (res.code !== 0) throw new Error(res.message || '角色保存失败')
 }
 
-export function createRole(role: Role) {
-  const roles = loadRoles()
-  if (roles.find((r) => r.id === role.id)) return
-  roles.push(role)
-  saveRoles(roles)
-}
-
-export function updateRole(id: string, patch: Partial<Role>) {
-  const roles = loadRoles()
-  const idx = roles.findIndex((r) => r.id === id)
-  if (idx === -1) return
-  roles[idx] = { ...roles[idx], ...patch, updatedAt: new Date().toISOString() }
-  saveRoles(roles)
-}
-
-export function deleteRole(id: string) {
-  // 不允许删除默认角色
-  if (['admin', 'sales', 'sales_manager', 'finance', 'warehouse', 'viewer'].includes(id)) return
-  let roles = loadRoles()
-  // Before deletion, save to trash
-  const target = roles.find(r => r.id === id)
-  if (target) {
-    addTrashItem({
-      type: 'role',
-      name: target.name,
-      data: target,
-      storeKey: ROLES_KEY,
-    })
-  }
-  roles = roles.filter((r) => r.id !== id)
-  saveRoles(roles)
-}
-
-// ============================================================
 // 员工 CRUD
 // ============================================================
 
@@ -267,32 +190,8 @@ export function getCurrentEmployee(): Employee | null {
   }
 }
 
-/**
- * 获取当前登录用户角色（后端 JWT 真实角色为准）
- * 解析顺序：
- *   1) 员工表映射（后台可配置，rbac employees 按 userId 匹配）
- *   2) 后端 UserInfo.role 编码 → RBAC 角色
- *   3) 兜底最小权限：viewer（绝不默认开放全部）
- * 若解析失败，绝不返回 null 导致"无角色即全通"，而是降到 viewer。
- */
 export function getCurrentRole(): Role | null {
-  const user = getCurrentUser()
-  if (!user) return getRoleById('viewer') || null
-
-  // 1) 员工表映射（若后端已同步员工与角色）
-  const emp =
-    getEmployeeByUserId(user.id) ||
-    getEmployeeByUserId(user.name) ||
-    getEmployeeByUserId(String(user.wecomUserId || ''))
-  if (emp) {
-    const r = getRoleById(emp.roleId)
-    if (r) return r
-  }
-
-  // 2) 后端角色编码映射
-  const code = String(user.role || '').toUpperCase()
-  const rid = ROLE_CODE_MAP[code] || 'viewer'
-  return getRoleById(rid) || getRoleById('viewer') || null
+  return current && current.session === localStorage.getItem('oa_token') ? current.role : null
 }
 
 /**
@@ -301,7 +200,7 @@ export function getCurrentRole(): Role | null {
  *     /dashboard/my-flows → /dashboard
  */
 export function getBaseRoute(path: string): string {
-  if (path.startsWith('/dashboard')) return '/dashboard'
+  if (path === '/dashboard' || path.startsWith('/dashboard/')) return '/dashboard'
   const segs = path.split('/').filter(Boolean)
   if (segs.length <= 1) return '/' + (segs[0] ?? '')
   return '/' + segs[0] + '/' + segs[1]
@@ -318,19 +217,27 @@ export function getBaseRoute(path: string): string {
  */
 export function canAccessPage(path: string): boolean {
   const role = getCurrentRole()
-  if (PUBLIC_PATHS.has(path)) return !!role
-  if (ADMIN_ONLY_PATHS.has(path)) {
+  path = path.replace(/\/+$/, '') || '/'
+  if (PUBLIC_PATHS.has(path)) {
+    if (!role) return false
+    const builtin = DEFAULT_ROLES.find(base => base.id === role.id)
+    return !builtin?.menuPermissions.some(route => route === path) || role.menuPermissions.some(route => route === path)
+  }
+  if (ADMIN_ONLY_PATHS.has(path) || ADMIN_ONLY_PATHS.has(getBaseRoute(path))) {
     return getViewMode() === 'admin' && role?.id === 'admin'
   }
   if (!role) return false
-  if (getCurrentUser()?.role === 'EXTERNAL_LEAD' && /^\/export\/(orders|customers)(\/|$)/.test(path)) {
+  if (current?.code === 'EXTERNAL_LEAD' && /^\/export\/(orders|customers)(\/|$)/.test(path)) {
     return role.canReviewDirectExports === true && role.actionPermissions.includes('view') &&
       /^\/export\/(orders|customers)(\/(?!new$)[^/]+)?$/.test(path)
   }
   if (role.id === 'admin') return true
-  if (getCurrentUser()?.role === 'EXTERNAL_SALES' && role.canCreateOwnExportDraft &&
+  if (!role.actionPermissions.includes('view')) return false
+  if (current?.code === 'EXTERNAL_SALES' && role.canCreateOwnExportDraft &&
       role.actionPermissions.includes('view') && role.actionPermissions.includes('create') &&
       (path === '/export/opportunities' || path === '/export/orders/new')) return true
+  if (path.endsWith('/new') && !role.actionPermissions.includes('create')) return false
+  if (path.endsWith('/edit') && !role.actionPermissions.includes('edit')) return false
   const perms = role.menuPermissions as ReadonlyArray<string>
   return perms.includes(path) || perms.includes(getBaseRoute(path))
 }
@@ -341,9 +248,7 @@ export function canAccessPage(path: string): boolean {
 export function getAccessibleRoutes(): string[] {
   const role = getCurrentRole()
   if (!role) return []
-  if (role.id === 'admin') return ALL_MENU_PERMISSIONS.map((m) => m.route as string)
-  const perms = role.menuPermissions as ReadonlyArray<string>
-  return perms.filter((p) => !ADMIN_ONLY_PATHS.has(p) || getViewMode() === 'admin')
+  return ALL_MENU_PERMISSIONS.map(item => item.route).filter(canAccessPage)
 }
 
 /**
@@ -362,15 +267,9 @@ export function canEditRecord(recordOwnerId?: string): boolean {
   const role = getCurrentRole()
   if (!role) return false
   if (role.id === 'admin') return true
+  if (!role.actionPermissions.includes('edit')) return false
   if (role.dataScope === 'all') return true
 
-  const emp = getCurrentEmployee()
-  if (!emp || !recordOwnerId) return false
-
-  if (role.dataScope === 'self') {
-    return emp.userId === recordOwnerId || emp.id === recordOwnerId
-  }
-  // department: 简化处理，后续对接后端时完善
-  return emp.userId === recordOwnerId || emp.id === recordOwnerId
+  return !!recordOwnerId && role.dataScope !== 'none' && getCurrentUser()?.id === recordOwnerId
 }
 

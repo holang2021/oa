@@ -451,7 +451,7 @@ export const getWecomOAuthUrl = async (req: Request, res: Response, next: NextFu
   try {
     // 生成随机 state 防 CSRF
     const state = crypto.randomBytes(16).toString('hex')
-    const url = wecomOAuth.buildOAuthUrl(state)
+    const url = wecomOAuth.buildOAuthUrl(state, !/wxwork/i.test(req.get('user-agent') || ''))
 
     res.json({
       code: 0,

@@ -15,6 +15,16 @@ function ensureDirs() {
   }
 }
 
+function applyCrmSchema(db) {
+  const readSql = name => fs.readFileSync(path.join(backendDir, 'sql', name), 'utf8');
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('pis') WHERE name='items_json'").get()) {
+    db.exec(readSql('setup_pi_items.sql'));
+  }
+  for (const name of ['setup_customer_grade_defaults.sql', 'setup_export_docs.sql', 'setup_rbac_menu.sql']) {
+    db.exec(readSql(name));
+  }
+}
+
 function initDatabase(dbPath) {
   if (fs.existsSync(dbPath)) {
     return { created: false };
@@ -22,8 +32,6 @@ function initDatabase(dbPath) {
   const schemaPath = path.join(backendDir, 'prisma', 'schema.prisma');
   const readSql = name => fs.readFileSync(path.join(backendDir, 'sql', name), 'utf8');
   const configSql = readSql('setup_config_tables.sql');
-  const piItemsSql = readSql('setup_pi_items.sql');
-  const gradeSql = readSql('setup_customer_grade_defaults.sql');
   const env = {
     HOME: runtimeDir,
     USERPROFILE: runtimeDir,
@@ -65,10 +73,7 @@ function initDatabase(dbPath) {
     db.exec('BEGIN');
     db.exec(ddl.stdout);
     db.exec(configSql);
-    if (!db.prepare("SELECT 1 FROM pragma_table_info('pis') WHERE name='items_json'").get()) {
-      db.exec(piItemsSql);
-    }
-    db.exec(gradeSql);
+    applyCrmSchema(db);
     db.exec('COMMIT');
   } finally {
     db.close();
@@ -174,4 +179,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { initDatabase };
+module.exports = { initDatabase, applyCrmSchema };

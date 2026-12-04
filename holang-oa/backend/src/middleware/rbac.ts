@@ -5,6 +5,7 @@
 // - requireExporter：仅 ADMIN / FINANCE 可批量导出（H-2 防下载硬约束）。
 // - isSalesOnlyRole / isLeadRole / isCrossDomainRole：域判断辅助。
 // ============================================================
+import { requireMenuPolicy } from './rbac-menu';
 import { Request, Response, NextFunction } from 'express';
 import type { ParsedQs } from 'qs';
 import { AuthRequest } from './auth';
@@ -60,7 +61,7 @@ export const requireExporter = (req: AuthRequest, res: Response, next: NextFunct
   const userRole = resolveRole(req.user.role);
 
   if (canExport(userRole)) {
-    return next();
+    return requireMenuPolicy({ actions: ['export'] })(req, res, next);
   }
 
   return res.status(403).json({

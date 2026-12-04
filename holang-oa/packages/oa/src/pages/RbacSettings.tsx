@@ -19,10 +19,8 @@ import {
 } from '../types/rbac'
 import {
   getAllRoles,
-  getRoleById,
-  createRole,
+  isCurrentUserAdmin,
   updateRole,
-  deleteRole,
   getAllEmployees,
   createEmployee,
   updateEmployee,
@@ -54,7 +52,7 @@ type TabKey = 'roles' | 'employees' | 'sync'
 export default function RbacSettings() {
   const { t } = useI18n()
   const [activeTab, setActiveTab] = useState<TabKey>('roles')
-  const [roles, setRoles] = useState<Role[]>(() => getAllRoles())
+  const [roles, setRoles] = useState<Role[]>([])
   const [employees, setEmployees] = useState<Employee[]>(() => getAllEmployees())
   const [editingRole, setEditingRole] = useState<Role | null>(null)
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null)
@@ -63,11 +61,15 @@ export default function RbacSettings() {
   const [showAdminForm, setShowAdminForm] = useState(false)
   const [departmentOptions, setDepartmentOptions] = useState<string[]>([])
 
-  const refreshRoles = () => setRoles(getAllRoles())
+  const [loadError, setLoadError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const refreshRoles = async () => setRoles(await getAllRoles())
   const refreshEmployees = () => setEmployees(getAllEmployees())
 
   // 加载真实企微部门作为下拉选项
   useEffect(() => {
+    if (!isCurrentUserAdmin()) return
+    refreshRoles().catch(() => setLoadError('角色列表读取失败，请刷新重试。'))
     api.get('/wecom/departments')
       .then((res) => {
         if (res.code === 0 && Array.isArray(res.data)) {
@@ -82,21 +84,16 @@ export default function RbacSettings() {
   // ============================================================
   // 角色表单
   // ============================================================
-  const handleSaveRole = (role: Role) => {
-    if (roles.find((r) => r.id === role.id)) {
-      updateRole(role.id, role)
-    } else {
-      createRole(role)
-    }
-    setShowRoleForm(false)
-    setEditingRole(null)
-    refreshRoles()
-  }
-
-  const handleDeleteRole = (id: string) => {
-    if (!confirm('确定删除该角色？')) return
-    deleteRole(id)
-    refreshRoles()
+  const handleSaveRole = async (role: Role) => {
+    if (saving) return
+    setSaving(true)
+    try {
+      await updateRole(role)
+      await refreshRoles()
+      setShowRoleForm(false)
+      setEditingRole(null)
+    } catch (error) { alert(error instanceof Error ? error.message : '保存失败，请刷新核实') }
+    finally { setSaving(false) }
   }
 
   // ============================================================
@@ -154,12 +151,13 @@ export default function RbacSettings() {
     }
   }
 
+  if (!isCurrentUserAdmin()) return <div>仅管理员可配置角色。</div>
   return (
     <div className="max-w-6xl mx-auto">
       <div className="mb-6">
         <h1 className="text-xl font-bold text-gray-800">角色权限管理</h1>
         <p className="text-sm text-gray-500 mt-1">
-          配置角色菜单权限和员工角色分配，支持企微通讯录同步
+          菜单和操作配置保存在服务器。员工页的本机资料不授予登录权限。
         </p>
       </div>
 
@@ -190,26 +188,7 @@ export default function RbacSettings() {
         <div>
           <div className="flex justify-between items-center mb-4">
             <h3 className="font-semibold text-gray-700">角色列表</h3>
-            <button
-              onClick={() => {
-                setEditingRole({
-                  id: 'role_' + Date.now(),
-                  name: '',
-                  nameEn: '',
-                  description: '',
-                  menuPermissions: [],
-                  actionPermissions: ['view'],
-                  dataScope: 'self',
-                  canManageRoles: false,
-                  createdAt: new Date().toISOString(),
-                  updatedAt: new Date().toISOString(),
-                })
-                setShowRoleForm(true)
-              }}
-              className="btn-primary flex items-center gap-2"
-            >
-              <Plus size={16} /> 新建角色
-            </button>
+            <span role="status">{loadError}</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -224,10 +203,8 @@ export default function RbacSettings() {
                     </div>
                   </div>
                   <div className="flex gap-1">
-                    <button onClick={() => { setEditingRole(role); setShowRoleForm(true) }} className="p-1.5 rounded hover:bg-gray-100 text-gray-400"><Pencil size={14} /></button>
-                    {!['admin', 'sales', 'sales_manager', 'finance', 'warehouse', 'viewer'].includes(role.id) && (
-                      <button onClick={() => handleDeleteRole(role.id)} className="p-1.5 rounded hover:bg-red-50 text-red-400"><Trash2 size={14} /></button>
-                    )}
+                    <button disabled={role.id === 'admin'} onClick={() => { setEditingRole(role); setShowRoleForm(true) }} className="p-1.5 rounded hover:bg-gray-100 text-gray-400"><Pencil size={14} /></button>
+
                   </div>
                 </div>
                 <p className="text-xs text-gray-500 mb-2">{role.description}</p>
@@ -252,6 +229,7 @@ export default function RbacSettings() {
           {showRoleForm && editingRole && (
             <RoleFormModal
               role={editingRole}
+              saving={saving}
               onSave={handleSaveRole}
               onCancel={() => { setShowRoleForm(false); setEditingRole(null) }}
             />
@@ -312,7 +290,7 @@ export default function RbacSettings() {
               </thead>
               <tbody>
                 {employees.map((emp) => {
-                  const role = getRoleById(emp.roleId)
+                  const role = roles.find(role => role.id === emp.roleId)
                   return (
                     <tr key={emp.id} className="border-b hover:bg-gray-50">
                       <td className="py-2 font-medium">{emp.name}</td>
@@ -392,10 +370,11 @@ export default function RbacSettings() {
 // ============================================================
 // 角色编辑弹窗
 // ============================================================
-function RoleFormModal({ role, onSave, onCancel }: { role: Role; onSave: (r: Role) => void; onCancel: () => void }) {
+function RoleFormModal({ role, saving, onSave, onCancel }: { role: Role; saving: boolean; onSave: (r: Role) => void; onCancel: () => void }) {
   const [form, setForm] = useState<Role>({ ...role })
   const [menuExpanded, setMenuExpanded] = useState(false)
 
+  const ceiling = DEFAULT_ROLES.find(item => item.id === role.id)!
   const toggleMenu = (route: MenuRoute) => {
     const perms = form.menuPermissions as MenuRoute[]
     if (perms.includes(route)) {
@@ -415,7 +394,7 @@ function RoleFormModal({ role, onSave, onCancel }: { role: Role; onSave: (r: Rol
   }
 
   const handleSelectAll = () => {
-    setForm({ ...form, menuPermissions: ALL_MENU_PERMISSIONS.map(m => m.route) })
+    setForm({ ...form, menuPermissions: [...ceiling.menuPermissions] })
   }
 
   const handleDeselectAll = () => {
@@ -426,69 +405,20 @@ function RoleFormModal({ role, onSave, onCancel }: { role: Role; onSave: (r: Rol
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b">
-          <h3 className="font-semibold text-gray-800">{form.id && getRoleById(form.id) ? '编辑角色' : '新建角色'}</h3>
+          <h3 className="font-semibold text-gray-800">{role.name} · 编辑菜单与操作</h3>
           <button onClick={onCancel} className="p-1.5 rounded hover:bg-gray-100"><X size={16} /></button>
         </div>
         <div className="p-6 overflow-y-auto max-h-[70vh] space-y-5">
-          {/* 基本信息 */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">角色名称</label>
-              <input
-                type="text"
-                value={form.name}
-                onChange={e => setForm({ ...form, name: e.target.value })}
-                className="input text-sm w-full"
-                placeholder="如：销售经理"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">英文名称</label>
-              <input
-                type="text"
-                value={form.nameEn}
-                onChange={e => setForm({ ...form, nameEn: e.target.value })}
-                className="input text-sm w-full"
-                placeholder="Sales Manager"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-1">角色说明</label>
-            <input
-              type="text"
-              value={form.description}
-              onChange={e => setForm({ ...form, description: e.target.value })}
-              className="input text-sm w-full"
-              placeholder="角色权限说明"
-            />
-          </div>
-
-          {/* 数据范围 */}
-          <div>
-            <label className="block text-xs font-medium text-gray-600 mb-2">数据权限范围</label>
-            <div className="flex gap-2">
-              {Object.entries(DATA_SCOPE_LABELS).map(([key, label]) => (
-                <button
-                  key={key}
-                  onClick={() => setForm({ ...form, dataScope: key as any })}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                    form.dataScope === key
-                      ? 'bg-brand-600 text-white'
-                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
+          <p>仅能调整本角色内置范围内的菜单和操作，不变更业务数据范围。</p>
+          {(['canCreateOwnExportDraft', 'canReviewDirectExports'] as const).filter(key => ceiling[key]).map(key =>
+            <label key={key} className="block"><input type="checkbox" checked={form[key] === true}
+              onChange={event => setForm({ ...form, [key]: event.target.checked })} />
+              {key === 'canCreateOwnExportDraft' ? '本人外销草稿' : '直属外销审阅'}</label>)}
           {/* 操作权限 */}
           <div>
             <label className="block text-xs font-medium text-gray-600 mb-2">操作权限</label>
             <div className="flex flex-wrap gap-2">
-              {Object.entries(ACTION_LABELS).map(([key, label]) => (
+              {Object.entries(ACTION_LABELS).filter(([key]) => ceiling.actionPermissions.includes(key as ActionPermission)).map(([key, label]) => (
                 <button
                   key={key}
                   onClick={() => toggleAction(key as ActionPermission)}
@@ -518,7 +448,7 @@ function RoleFormModal({ role, onSave, onCancel }: { role: Role; onSave: (r: Rol
               </div>
             </div>
             <div className="grid grid-cols-2 gap-1 max-h-60 overflow-y-auto border rounded-lg p-3">
-              {ALL_MENU_PERMISSIONS.map((m) => (
+              {ALL_MENU_PERMISSIONS.filter(m => ceiling.menuPermissions.includes(m.route)).map((m) => (
                 <label key={m.route} className="flex items-center gap-2 text-xs py-1 cursor-pointer hover:bg-gray-50 rounded px-1">
                   <input
                     type="checkbox"
@@ -538,7 +468,7 @@ function RoleFormModal({ role, onSave, onCancel }: { role: Role; onSave: (r: Rol
           <button
             onClick={() => onSave(form)}
             className="btn-primary flex items-center gap-2"
-            disabled={!form.name}
+            disabled={saving}
           >
             <Save size={16} /> 保存
           </button>

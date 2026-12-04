@@ -1,17 +1,18 @@
 import { useState, useEffect, useMemo } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { usePrintPreview } from '../../components/PrintPreview'
 import { initCurrencies, getActiveCurrencies, getCurrencyById, type Currency } from '../../services/currencyStore'
 import { initBankAccounts, buildBankPrintData } from '../../services/bankAccountStore'
 import {
-  type ExportDocKind, getExportDocs, deleteExportDoc,
+  type ExportDocKind, type ExportDoc, legacyDraftNotice,
   buildCiPrintData, buildPlPrintData, EXPORT_DOC_STATUS,
 } from '../../services/exportDocStore'
+
+import { listDocs, loadDoc, deleteDoc } from '../../services/exportDocApi'
 
 /**
  * 外销单证列表：CI（商业发票）/ PL（装箱单）共用一页，Tab 切换。
  * 真实业务里出货时 CI 与 PL 一起出，放一起比拆两个菜单更贴合销售动线。
- * 本轮草稿存本机浏览器（不建表/不建 API），单据之间只通过「从 PI 带出」共享初始化数据。
  */
 
 const STATUS_COLOR: Record<string, string> = {
@@ -23,9 +24,10 @@ const STATUS_COLOR: Record<string, string> = {
 export default function ExportDocs() {
   const nav = useNavigate()
   const { openPreview, PrintPreviewComponent } = usePrintPreview()
-  const [kind, setKind] = useState<ExportDocKind>('CI')
+  const [params, setParams] = useSearchParams()
+  const kind: ExportDocKind = params.get('kind') === 'PL' ? 'PL' : 'CI'
   const [kw, setKw] = useState('')
-  const [tick, setTick] = useState(0)          // 删除/保存后触发重读本地草稿
+  const [tick, setTick] = useState(0)
   const [, setCurrencyList] = useState<Currency[]>(getActiveCurrencies())
 
   useEffect(() => {
@@ -38,10 +40,25 @@ export default function ExportDocs() {
     return () => { alive = false }
   }, [])
 
-  const all = useMemo(() => getExportDocs(), [tick])
+  const [all, setAll] = useState<ExportDoc[]>([])
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  useEffect(() => {
+    let live = true
+    setLoading(true)
+    listDocs().then(rows => { if (live) { setAll(rows); setError('') } })
+      .catch(err => { if (live) { setAll([]); setError(err.message) } })
+      .finally(() => { if (live) setLoading(false) })
+    return () => { live = false }
+  }, [tick])
   const docs = useMemo(() => all.filter(d => d.kind === kind), [all, kind])
 
-  const handlePreview = (doc: typeof all[number]) => {
+  const handlePreview = async (selected: ExportDoc) => {
+    let doc: ExportDoc
+    try {
+      doc = await loadDoc(selected.id)
+      if (doc.kind === 'CI') await Promise.all([initBankAccounts(true), initCurrencies()])
+    } catch (err) { setError((err as Error).message); return }
     if (doc.kind === 'CI') {
       const symbol = getCurrencyById(doc.currency)?.symbol || ''
       openPreview('tpl-ci-print', buildCiPrintData(doc, symbol, buildBankPrintData(doc.currency)))
@@ -50,9 +67,9 @@ export default function ExportDocs() {
     }
   }
 
-  const handleDelete = (id: string, code: string) => {
+  const handleDelete = async (id: string, code: string) => {
     if (!window.confirm(`确定删除 ${code}？此操作不可撤销。`)) return
-    deleteExportDoc(id)
+    try { await deleteDoc(id) } catch (err) { setError((err as Error).message); return }
     setTick(t => t + 1)
   }
 
@@ -75,7 +92,7 @@ export default function ExportDocs() {
       {/* CI / PL Tab：同一出货批次的两张单据放一起 */}
       <div className="flex items-center gap-[8px] border-b border-gray-200">
         {(['CI', 'PL'] as ExportDocKind[]).map(k => (
-          <button key={k} onClick={() => setKind(k)}
+          <button key={k} onClick={() => setParams({ kind: k })}
             className={`px-[16px] py-[8px] text-[14px] border-b-2 -mb-px ${kind === k ? 'border-brand-600 text-brand-600 font-medium' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
             {k === 'CI' ? '商业发票 CI' : '装箱单 PL'}
           </button>
@@ -104,11 +121,12 @@ export default function ExportDocs() {
         💡 同一客户的 PI / CI / PL 共用买方抬头与商品明细：进入编辑页选一张 PI 点「带出」即可，
         带出后三张单据各自独立保存、互不覆盖，改动不会回写 PI。
         <div className="text-xs mt-1 text-blue-700">
-          当前单据草稿保存在本机浏览器，销售可先开单、预览、打印 PDF，<span className="font-medium">不用回 Excel</span>；
-          多人共用 / 上服务器属于下一步，需先确认持久化方案。
+          单据保存到服务器，按客户当前归属显示。{legacyDraftNotice()}
         </div>
       </div>
 
+      {error && <p role="alert">{error} <button onClick={() => setTick(t => t + 1)}>重新加载</button></p>}
+      {loading && <p>正在加载单据…</p>}
       <div className="card overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -142,7 +160,7 @@ export default function ExportDocs() {
                 </td>
               </tr>
             ))}
-            {filtered.length === 0 && (
+            {!loading && !error && filtered.length === 0 && (
               <tr><td colSpan={7} className="text-center text-gray-400 py-8">
                 暂无 {kind} 单据，点「+ 新建 {kind}」开始，可在编辑页从 PI 一键带出数据
               </td></tr>

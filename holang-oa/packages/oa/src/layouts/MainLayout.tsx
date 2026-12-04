@@ -1,4 +1,4 @@
-import { useState, useEffect, ReactNode, useMemo } from 'react'
+import { useState, useEffect, ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Package, Users, ShieldCheck, FileText,
@@ -11,7 +11,7 @@ import {
   ArrowLeft, Printer, UserCog, User, ShieldAlert, BookOpen, UserX, Inbox
 } from 'lucide-react'
 import { useI18n } from '../i18n/I18nContext'
-import { getCurrentRole, canAccessPage } from '../services/rbacStore'
+import { getCurrentRole, canAccessPage, refreshCurrentRole, resetRole } from '../services/rbacStore'
 import { getCurrentUser, UserInfo } from '../services/authService'
 import { api } from '../services/api'
 import { getViewMode, setViewMode, subscribeViewMode, ADMIN_ONLY_PATHS, type ViewMode } from '../services/viewModeStore'
@@ -172,12 +172,43 @@ export default function MainLayout({ children, onLogout }: { children: ReactNode
   const navigate = useNavigate()
   const isRoot = location.pathname === '/dashboard'
 
-  const currentRole = useMemo(() => getCurrentRole(), [])
+  const [policyState, setPolicyState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [verifiedPath, setVerifiedPath] = useState('')
+  const [policyVersion, setPolicyVersion] = useState('')
+  const [attempt, retry] = useState(0)
+  useEffect(() => {
+    let active = true
+    let latest = 0
+    const load = async () => {
+      const request = ++latest
+      try {
+        await refreshCurrentRole()
+        if (active && request === latest) {
+          const role = getCurrentRole()
+          setPolicyVersion(JSON.stringify(role))
+          setVerifiedPath(location.pathname)
+          setPolicyState(role ? 'ready' : 'error')
+        }
+      } catch {
+        if (active && request === latest) { resetRole(); setPolicyState('error') }
+      }
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === 'oa_token' || event.key === 'oa_user') {
+        resetRole(); setPolicyState('loading'); void load()
+      }
+    }
+    void load()
+    window.addEventListener('focus', load)
+    window.addEventListener('storage', onStorage)
+    return () => { active = false; resetRole(); window.removeEventListener('focus', load); window.removeEventListener('storage', onStorage) }
+  }, [attempt, location.pathname])
+  const currentRole = getCurrentRole()
   // currentUser 用 state：登录/刷新后 oa_user 会更新，需响应变化
   const [currentUser, setCurrentUser] = useState<UserInfo | null>(() => getCurrentUser())
   const displayName = currentUser?.name?.trim() || (lang === 'zh' ? '当前用户' : 'Current user')
   // 以 JWT/后端真实角色为准（前端 mock employee 表可能未同步）
-  const isAdmin = currentUser?.role === 'ADMIN'
+  const isAdmin = currentRole?.id === 'admin'
   const [confirmAdminOpen, setConfirmAdminOpen] = useState(false)
 
   // 监听 localStorage 变化，刷新当前用户
@@ -193,12 +224,12 @@ export default function MainLayout({ children, onLogout }: { children: ReactNode
 
   // 安全兜底：非管理员身份时，强制切回用户身份，防止 localStorage 残留 admin 视图
   useEffect(() => {
-    if (!isAdmin && viewMode === 'admin') {
+    if (policyState === 'ready' && !isAdmin && viewMode === 'admin') {
       setViewMode('user')
       setViewModeState('user')
       navigate('/dashboard')
     }
-  }, [isAdmin, viewMode, navigate])
+  }, [policyState, isAdmin, viewMode, navigate])
 
   // 身份切换写审计（后端 /rbac/view-mode，仅 ADMIN 可记录）
   const recordSwitchAudit = (mode: ViewMode, from: ViewMode) => {
@@ -250,6 +281,8 @@ export default function MainLayout({ children, onLogout }: { children: ReactNode
     return t('app.name')
   }
 
+  if (policyState === 'error') return <div role="alert">无法读取权限。<button onClick={() => { setPolicyState('loading'); retry(value => value + 1) }}>重试</button></div>
+  if (policyState !== 'ready' || verifiedPath !== location.pathname || !currentRole) return <div role="status">正在读取权限…</div>
   return (
     <div className="flex h-screen overflow-hidden bg-gray-50">
       {sidebarOpen && <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setSidebarOpen(false)} />}
@@ -377,7 +410,7 @@ export default function MainLayout({ children, onLogout }: { children: ReactNode
             )}
           </div>
         </header>
-        <main className="flex-1 overflow-auto p-4 lg:p-6">
+        <main key={policyVersion} className="flex-1 overflow-auto p-4 lg:p-6">
           {isAdmin && viewMode === 'admin' && (
             <div className="mb-4 flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-800">
               <ShieldAlert size={16} className="shrink-0" />
