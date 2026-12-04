@@ -8,7 +8,11 @@ import { getDomesticOrderContracts, type Contract } from '../services/contractSe
 import { getConfirmedOrderPis, type ProformaInvoice } from '../services/piService'
 import { getOpportunityById, type Opportunity } from '../services/opportunityService'
 import { useI18n } from '../i18n/I18nContext'
+import api from '../services/api'
+import { getCurrentUser } from '../services/authService'
 
+// 新建订单默认「销售负责人 = 当前填表人」，仍可在输入框自由修改。
+// 仅作为新建表单初始值；编辑老单由 setForm(服务端订单) 整单覆盖，绝不回填覆盖历史真事实。
 const emptyForm = (): Order => ({
   id: '',
   customerId: '',
@@ -17,7 +21,7 @@ const emptyForm = (): Order => ({
   amount: 0,
   amountWithoutTax: 0,
   status: 'pending',
-  salesPerson: '',
+  salesPerson: getCurrentUser()?.name?.trim() || '',
   createdAt: '',
   orderDate: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date()),
   deliveryDate: '',
@@ -89,6 +93,8 @@ export default function OrderForm() {
     Math.round(selectedContract.amount * 100) !== Math.round(form.amount * 100)
   const [piId, setPiId] = useState('')
   const [piResult, setPiResult] = useState<{ customerId: string; list: ProformaInvoice[]; error?: string } | null>(null)
+  // 「销售负责人」名单：从系统用户拉选，不允许手写。null = 未加载或无权限（销售角色降级为仅自己）。
+  const [salesOptions, setSalesOptions] = useState<{ name: string; role: string }[] | null>(null)
   const [piRetry, setPiRetry] = useState(0)
   const currentPis = piResult?.customerId === form.customerId ? piResult : null
   const selectedPi = currentPis?.list.find(invoice => invoice.id === piId)
@@ -99,6 +105,18 @@ export default function OrderForm() {
     setPiId(nextPiId)
     setForm(prev => ({ ...prev, amount: 0, amountWithoutTax: 0 }))
   }
+
+  useEffect(() => {
+    // 拉用户名单供「销售负责人」下拉（管理员/经理可帮销售同事选择）；
+    // 销售角色无 GET /users 权限时静默降级为仅当前填表人一项，后端零改动。
+    api.get('/users').then(res => {
+      const users: { name: string; role: string; isActive?: boolean }[] = Array.isArray(res?.data) ? res.data : []
+      const rank: Record<string, number> = { EXTERNAL_SALES: 0, INTERNAL_SALES: 0, EXTERNAL_LEAD: 1, INTERNAL_LEAD: 1, SALES_MANAGER: 1, MANAGER: 1, ADMIN: 2 }
+      const active = users.filter(u => u.isActive !== false && u.name?.trim())
+      active.sort((a, b) => (rank[a.role] ?? 9) - (rank[b.role] ?? 9) || a.name.localeCompare(b.name, 'zh'))
+      setSalesOptions(active.map(u => ({ name: u.name, role: u.role })))
+    }).catch(() => setSalesOptions(null))
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -471,18 +489,34 @@ export default function OrderForm() {
           </div>
           <div>
             <label htmlFor="order-sales-person" className="block text-xs font-medium text-gray-500 mb-1">销售负责人</label>
-            <input
-              id="order-sales-person"
-              aria-describedby={isManualNewOrder ? 'order-sales-person-hint' : undefined}
-              type="text"
-              value={form.salesPerson}
-              onChange={e => update('salesPerson', e.target.value)}
-              className="input text-sm"
-              placeholder="请输入销售负责人"
-            />
+            {(() => {
+              // 选项：管理员/经理=全名单（销售在前）；无名单权限=仅当前填表人。
+              // 历史兜底：编辑老单时若历史负责人不在名单（如离职同事），保留为只读选项，绝不静默丢历史真事实。
+              const me = getCurrentUser()
+              const base = salesOptions ?? (me?.name?.trim() ? [{ name: me.name.trim(), role: me.role || '' }] : [])
+              const list = form.salesPerson && !base.some(o => o.name === form.salesPerson)
+                ? [{ name: form.salesPerson, role: 'HISTORY' }, ...base]
+                : base
+              return (
+                <select
+                  id="order-sales-person"
+                  aria-describedby={isManualNewOrder ? 'order-sales-person-hint' : undefined}
+                  value={form.salesPerson}
+                  onChange={e => update('salesPerson', e.target.value)}
+                  className="input text-sm"
+                >
+                  {!form.salesPerson && <option value="">请选择销售负责人</option>}
+                  {list.map(o => (
+                    <option key={o.name} value={o.name}>
+                      {o.role === 'HISTORY' ? `${o.name}（历史记录）` : o.name}
+                    </option>
+                  ))}
+                </select>
+              )
+            })()}
             {isManualNewOrder && (
               <p id="order-sales-person-hint" className="mt-1 text-xs leading-5 text-gray-600">
-                只填姓名不能确定业绩归属。订单确认后显示“负责人待核”，不计入任何人的业绩或奖金基数。
+                从名单中选择销售部同事，不允许手写；默认为填表人，管理员/经理可代选。订单确认后按确认时的负责人计入业绩。
               </p>
             )}
           </div>
