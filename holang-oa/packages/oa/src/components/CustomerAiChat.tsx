@@ -575,7 +575,8 @@ export default function CustomerAiChat({ customerId }: Props) {
                     className={inputBase}
                   >
                     <option value="">不关联</option>
-                    {contacts.map((c) => (
+                    {/* 空壳联系人过滤：姓名为空不显示（同 QuickAddContactSelect 2026-12-04 A1 口径） */}
+                    {contacts.filter(c => c.name?.trim()).map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
                         {c.position ? ` · ${c.position}` : ''}

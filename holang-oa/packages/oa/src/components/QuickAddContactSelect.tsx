@@ -37,6 +37,10 @@ export default function QuickAddContactSelect({
 }: QuickAddContactSelectProps) {
   const [showModal, setShowModal] = useState(false)
   const [saving, setSaving] = useState(false)
+
+  // 空壳联系人过滤（2026-12-04 A1）：伙伴云迁移源头存在姓名为空的联系人记录（570 条中 137 条、牵涉 134 家客户），
+  // 界面层不显示空壳，避免下拉出现空白选项；源头数据清理（A2）另行处理，此处不改库。
+  const validContacts = contacts.filter(c => c.name?.trim())
   const [draft, setDraft] = useState({
     name: '',
     position: '',
@@ -113,6 +117,13 @@ export default function QuickAddContactSelect({
     }
   }
 
+  // 有效联系人为空时，引导销售直接补录（不改 placeholder prop 传入值，仅在确无联系人时覆盖）
+  const effectivePlaceholder = !customerId
+    ? placeholder
+    : validContacts.length === 0
+      ? '该客户暂无联系人，可点「＋ 新增联系人」补录'
+      : placeholder
+
   return (
     <>
       <select
@@ -120,7 +131,7 @@ export default function QuickAddContactSelect({
         onChange={handleSelect}
         className={className || 'input text-sm'}
       >
-        <option value="">{placeholder}</option>
+        <option value="">{effectivePlaceholder}</option>
         {customerId ? (
           <option value={NEW_SENTINEL} className="font-medium text-brand-600">
             ＋ 新增联系人…
@@ -132,7 +143,7 @@ export default function QuickAddContactSelect({
         {value && !contacts.some(c => c.id === value) && (
           <option key={value} value={value}>{value}（历史记录）</option>
         )}
-        {contacts.map((c) => (
+        {validContacts.map((c) => (
           <option key={c.id} value={c.id}>
             {c.name}
             {c.position ? ` · ${c.position}` : ''}
