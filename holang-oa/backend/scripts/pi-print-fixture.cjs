@@ -1,8 +1,6 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { execFileSync } = require('node:child_process')
-const { DatabaseSync } = require('node:sqlite')
 
 async function createPiPrintFixture(context, prefix) {
   const front = path.resolve(__dirname, '../../packages/oa')
@@ -10,13 +8,8 @@ async function createPiPrintFixture(context, prefix) {
   const file = path.join(dir, 'fixture.sqlite')
   process.env.DATABASE_URL = 'file:' + file.replaceAll('\\', '/')
   process.env.NODE_ENV = 'test'
-  const schema = path.join(dir, 'schema.prisma')
-  fs.copyFileSync(path.resolve(__dirname, '../prisma/schema.prisma'), schema)
-  const cli = path.join(path.dirname(require.resolve('prisma/package.json')), 'build/index.js')
-  const ddl = execFileSync(process.execPath, [cli, 'migrate', 'diff', '--from-empty', '--to-schema-datamodel', schema, '--script'],
-    { cwd: dir, encoding: 'utf8', env: { ...process.env, CHECKPOINT_DISABLE: '1' } })
-  const fixture = new DatabaseSync(file)
-  try { fixture.exec(ddl); fixture.exec('ALTER TABLE pis ADD COLUMN items_json TEXT') } finally { fixture.close() }
+  process.env.HOLANG_OA_RUNTIME_DIR = dir
+  assert.deepEqual(require('./local-runtime-init.cjs').initDatabase(file), { created: true })
   require('tsx/cjs')
   const { prisma } = require('../src/config/database')
   context.after(() => prisma.$disconnect())

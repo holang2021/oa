@@ -29,7 +29,7 @@ export default function Login({ onLogin }: Props) {
     setError('')
 
     try {
-      const res = await login({ username, password })
+      const res = await login({ username: username.trim(), password })
       if (res.code === 0) {
         onLogin()
       } else if ((res as any).mustChangePassword) {
@@ -56,7 +56,7 @@ export default function Login({ onLogin }: Props) {
 
     try {
       // 首次改密走免鉴权接口 forceChangePassword；成功后后端已签发 token 并完成登录态写入
-      const res = await forceChangePassword(username, password, newPassword)
+      const res = await forceChangePassword(username.trim(), password, newPassword)
       if (res.code === 0) {
         // 改密成功：登录态已在 authService 内写入，直接放行
         onLogin()

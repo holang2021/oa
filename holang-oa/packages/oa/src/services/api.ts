@@ -91,6 +91,14 @@ async function request<T = any>(
       headers,
     })
 
+    if (
+      response.status === 401 &&
+      (endpoint === '/auth/login' || endpoint === '/auth/force-change-password')
+    ) {
+      const json = await response.json()
+      return { code: 401, message: json?.message || '用户名或密码错误', data: null as any }
+    }
+
     // 401 未授权 → 清除 token，跳转登录
     if (response.status === 401) {
       clearToken()

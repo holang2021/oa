@@ -20,7 +20,10 @@ function initDatabase(dbPath) {
     return { created: false };
   }
   const schemaPath = path.join(backendDir, 'prisma', 'schema.prisma');
-  const configSqlPath = path.join(backendDir, 'sql', 'setup_config_tables.sql');
+  const readSql = name => fs.readFileSync(path.join(backendDir, 'sql', name), 'utf8');
+  const configSql = readSql('setup_config_tables.sql');
+  const piItemsSql = readSql('setup_pi_items.sql');
+  const gradeSql = readSql('setup_customer_grade_defaults.sql');
   const env = {
     HOME: runtimeDir,
     USERPROFILE: runtimeDir,
@@ -46,15 +49,27 @@ function initDatabase(dbPath) {
       schemaPath,
       '--script',
     ],
-    { cwd: backendDir, env, encoding: 'utf8', timeout: 30000, windowsHide: true }
+    { cwd: path.dirname(dbPath), env, encoding: 'utf8', timeout: 30000, windowsHide: true }
   );
-  assert.equal(ddl.status, 0, 'Prisma offline SQLite DDL generation failed: ' + (ddl.stderr || ''));
+  assert.equal(ddl.status, 0, 'Prisma offline SQLite DDL generation failed');
+  try {
+    fs.closeSync(fs.openSync(dbPath, 'wx'));
+  } catch (error) {
+    if (error.code === 'EEXIST') return { created: false };
+    throw error;
+  }
   const db = new DatabaseSync(dbPath);
   try {
     assert.equal(db.prepare('PRAGMA journal_mode=WAL').get().journal_mode, 'wal');
     db.exec('PRAGMA foreign_keys=ON;');
+    db.exec('BEGIN');
     db.exec(ddl.stdout);
-    db.exec(fs.readFileSync(configSqlPath, 'utf8'));
+    db.exec(configSql);
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('pis') WHERE name='items_json'").get()) {
+      db.exec(piItemsSql);
+    }
+    db.exec(gradeSql);
+    db.exec('COMMIT');
   } finally {
     db.close();
   }
@@ -157,4 +172,6 @@ function main() {
   );
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { initDatabase };

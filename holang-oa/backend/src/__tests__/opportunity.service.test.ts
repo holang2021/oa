@@ -12,16 +12,19 @@ function ctx(scope: 'INTERNAL' | 'EXTERNAL' | 'ALL', userId = 'ut-user-opp'): Se
 
 let internalCustId = '';
 let externalCustId = '';
+let colleagueId = '';
 let productAId = '';
 let productBId = '';
 
 beforeAll(async () => {
-  await prisma.user.upsert({
+  const seller = await prisma.user.upsert({
     where: { id: 'ut-user-opp' },
-    update: {},
-    create: { id: 'ut-user-opp', name: 'UT Opp User', role: 'INTERNAL_SALES' },
+    update: { department: MARK },
+    create: { id: 'ut-user-opp', name: 'UT Opp User', role: 'INTERNAL_SALES', department: MARK },
   });
-  const a = await prisma.customer.create({ data: { companyName: `${MARK}_内销客户`, salesType: 'INTERNAL', status: 'POTENTIAL' } });
+  const colleague = await prisma.user.create({ data: { name: 'UT Opp Colleague', role: 'INTERNAL_SALES', department: MARK } });
+  colleagueId = colleague.id;
+  const a = await prisma.customer.create({ data: { companyName: `${MARK}_内销客户`, salesType: 'INTERNAL', salesOwnerId: seller.id, status: 'POTENTIAL' } });
   const b = await prisma.customer.create({ data: { companyName: `${MARK}_外销客户`, salesType: 'EXTERNAL', status: 'POTENTIAL' } });
   const productA = await prisma.product.create({ data: { name: `${MARK}_产品A`, model: 'A-100', unitPrice: 10000 } });
   const productB = await prisma.product.create({ data: { name: `${MARK}_产品B`, model: 'B-200', unitPrice: 20000 } });
@@ -36,6 +39,7 @@ afterAll(async () => {
   await prisma.opportunity.deleteMany({ where: { name: { contains: MARK } } });
   await prisma.product.deleteMany({ where: { name: { contains: MARK } } });
   await prisma.customer.deleteMany({ where: { companyName: { contains: MARK } } });
+  if (colleagueId) await prisma.user.delete({ where: { id: colleagueId } });
   await prisma.$disconnect();
 });
 
@@ -87,6 +91,12 @@ describe('D3 单元：商机新建 + 服务端域强制', () => {
     expect(cleared.productIntents).toEqual([]);
   });
 
+  it('同部门销售不能在他人负责的内销客户下建商机', async () => {
+    const input = { name: `${MARK}_同部门他人客户`, customerId: internalCustId, expectedAmount: 100 };
+    await expect(oppService.createOpportunity(input, ctx('INTERNAL', colleagueId))).rejects.toMatchObject({ statusCode: 403 });
+    expect(await prisma.opportunity.count({ where: { name: input.name, customerId: internalCustId } })).toBe(0);
+  });
+
   it('内销销售在外销客户下建商机 => 403 越权', async () => {
     let err: unknown;
     try {
@@ -99,15 +109,20 @@ describe('D3 单元：商机新建 + 服务端域强制', () => {
   });
 
   it('客户 POTENTIAL 建商机后推进为 INTERESTED', async () => {
-    const cust = await prisma.customer.findUnique({ where: { id: internalCustId } });
+    const seller = ctx('INTERNAL');
+    const customer = await prisma.customer.create({ data: {
+      companyName: `${MARK}_状态推进`, salesType: 'INTERNAL', salesOwnerId: seller.userId, status: 'POTENTIAL',
+    } });
+    await oppService.createOpportunity({ name: `${MARK}_状态推进商机`, customerId: customer.id }, seller);
+    const cust = await prisma.customer.findUnique({ where: { id: customer.id } });
     expect(cust?.status).toBe('INTERESTED');
   });
 });
 
 describe('D3 单元：商机列表/详情域过滤', () => {
-  it('CR-04 我的商机：认领前后按本人归属分页，不改变通用列表', async () => {
+  it('CR-04：销售默认列表和我的商机均按本人归属，认领后可分页、退回后不可见', async () => {
     const seller = ctx('INTERNAL');
-    const colleague = ctx('INTERNAL', 'ut-opp-colleague');
+    const colleague = ctx('INTERNAL', colleagueId);
     const prefix = `${MARK}_我的页签`;
     const base = { customerId: internalCustId, salesType: 'INTERNAL' };
     const pooled = await prisma.opportunity.create({ data: { ...base, name: prefix + '_待认领', inPublicPool: true } });
@@ -117,7 +132,15 @@ describe('D3 单元：商机列表/详情域过滤', () => {
     const filter = { search: prefix, sortBy: 'name', sortOrder: 'asc' as const };
     const ids = async (viewer: ServiceContext) => (await oppService.listOpportunities(filter, viewer, 'mine')).list.map(row => row.id);
 
-    expect((await oppService.listOpportunities(filter, seller)).total).toBe(3);
+    const defaultList = await oppService.listOpportunities(filter, seller);
+    expect(defaultList.total).toBe(1);
+    expect(defaultList.list.map(row => row.id)).toEqual([legacy.id]);
+    const othersList = await oppService.listOpportunities(filter, colleague);
+    expect(othersList.total).toBe(1);
+    expect(othersList.list.map(row => row.id)).toEqual([assigned.id]);
+    const adminList = await oppService.listOpportunities({ ...filter, salesType: 'INTERNAL' }, ctx('ALL'));
+    expect(adminList.total).toBe(3);
+    expect(new Set(adminList.list.map(row => row.id))).toEqual(new Set([legacy.id, pooled.id, assigned.id]));
     expect(await ids(seller)).toEqual([legacy.id]);
     expect(await ids(colleague)).toEqual([assigned.id]);
     expect((await oppService.listPool(seller, { search: prefix })).list.map(row => row.id)).toEqual([pooled.id]);
@@ -127,6 +150,7 @@ describe('D3 单元：商机列表/详情域过滤', () => {
     expect(await ids(colleague)).toEqual([assigned.id]);
     const mine = await ids(seller);
     expect(new Set(mine)).toEqual(new Set([legacy.id, pooled.id]));
+    expect((await oppService.listOpportunities(filter, seller)).list.map(row => row.id)).toEqual(mine);
     const second = await oppService.listOpportunities({ ...filter, skip: 1, take: 1 }, seller, 'mine');
     expect(second.total).toBe(2);
     expect(second.list.map(row => row.id)).toEqual(mine.slice(1));
@@ -134,6 +158,7 @@ describe('D3 单元：商机列表/详情域过滤', () => {
 
     await oppService.returnOpportunityPool(pooled.id, seller);
     expect(await ids(seller)).toEqual([legacy.id]);
+    expect((await oppService.listOpportunities(filter, seller)).list.map(row => row.id)).toEqual([legacy.id]);
     expect((await oppService.listPool(seller, { search: prefix })).list.map(row => row.id)).toEqual([pooled.id]);
   });
 
