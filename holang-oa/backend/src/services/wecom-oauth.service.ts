@@ -148,6 +148,7 @@ export async function getUserDetail(userId: string): Promise<WecomUserDetail> {
 
 // ── 从通讯录服务获取部门名称（复用现有能力） ──
 import { getDepartments } from './wecom.service'
+import { mapWecomUserToRole } from './rbac-sync.service'
 
 // ── 完整登录流程：code → UserID → 用户详情 → 匹配/创建用户 → JWT ──
 export async function loginWithWecom(code: string): Promise<{
@@ -169,12 +170,15 @@ export async function loginWithWecom(code: string): Promise<{
   const detail = await getUserDetail(userId)
 
   // Step 3: 获取部门名称
+  let deptNames: string[] = []
   let deptName: string | null = null
   try {
     const depts = await getDepartments()
     const deptMap = new Map(depts.map(d => [d.id, d.name]))
-    const mainDept = detail.department[0]
-    if (mainDept) deptName = deptMap.get(mainDept) || null
+    deptNames = (detail.department || [])
+      .map(id => deptMap.get(id))
+      .filter((name): name is string => Boolean(name))
+    deptName = deptNames[0] || null
   } catch {
     // 部门获取失败不阻塞登录
   }
@@ -187,7 +191,10 @@ export async function loginWithWecom(code: string): Promise<{
   let isNew = false
 
   if (!user) {
-    // 自动注册新用户
+    if (detail.status === 2) {
+      throw new Error('账号已在企业微信禁用，请联系管理员')
+    }
+    // 自动注册新用户：按企微部门/职位映射 8 角色（严禁退回通用 SALES）
     isNew = true
     user = await prisma.user.create({
       data: {
@@ -195,17 +202,22 @@ export async function loginWithWecom(code: string): Promise<{
         wecomUserId: userId,
         email: detail.email || null,
         department: deptName,
-        role: 'SALES', // 默认销售角色，管理员后续可调整
+        departments: deptNames.length ? JSON.stringify(deptNames) : null,
+        role: mapWecomUserToRole(deptNames, detail.position || ''),
         isActive: true,
       },
     })
   } else {
-    // 更新用户信息（同步企微最新姓名/部门）
+    if (!user.isActive) {
+      throw new Error('账号已停用，请联系管理员')
+    }
+    // 更新用户信息（同步企微最新姓名/部门，保留 OA 已有角色 SoR=OA）
     await prisma.user.update({
       where: { id: user.id },
       data: {
         name: detail.name,
         department: deptName || user.department,
+        departments: deptNames.length ? JSON.stringify(deptNames) : user.departments,
         email: detail.email || user.email,
       },
     })
