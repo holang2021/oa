@@ -3,10 +3,8 @@
 // 说明：code_rules 表由部署脚本以原生 SQL 幂等创建（避免重新生成 Prisma 客户端）。
 // 编号生成逻辑(serialize)保留在前端 codeRuleStore，后端仅持久化规则配置与流水号当前值。
 // ============================================================
-import { PrismaClient } from '@prisma/client'
+import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler'
-
-const prisma = new PrismaClient()
 
 export interface CodeRuleInput {
   id?: string

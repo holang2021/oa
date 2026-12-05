@@ -7,17 +7,15 @@ const { mockUserFindUnique, mockUserCreate, mockUserUpdate, mockGetDepartments }
   mockGetDepartments: vi.fn(),
 }));
 
-vi.mock('@prisma/client', () => {
-  return {
-    PrismaClient: vi.fn().mockImplementation(() => ({
-      user: {
-        findUnique: mockUserFindUnique,
-        create: mockUserCreate,
-        update: mockUserUpdate,
-      },
-    })),
-  };
-});
+vi.mock('../config/database', () => ({
+  prisma: {
+    user: {
+      findUnique: mockUserFindUnique,
+      create: mockUserCreate,
+      update: mockUserUpdate,
+    },
+  },
+}));
 
 vi.mock('../services/wecom.service', () => ({
   getDepartments: mockGetDepartments,

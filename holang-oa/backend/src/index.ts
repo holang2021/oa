@@ -5,14 +5,11 @@ import path from 'path';
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 import app from './app';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from './config/database';
 
 const PORT = Number(process.env.PORT || 3000);
 
-// Initialize Prisma Client
-export const prisma = new PrismaClient({
-  log: process.env.NODE_ENV === 'development' ? ['query', 'error', 'warn'] : ['error'],
-});
+export { prisma };
 
 // Graceful shutdown
 process.on('SIGINT', async () => {

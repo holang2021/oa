@@ -1,10 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt, { JwtPayload } from 'jsonwebtoken';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { enforceExternalWorkflowPolicy } from './rbac-menu';
 import { resolveRole, deriveSalesType, SalesType } from '../constants/roles';
-
-const prisma = new PrismaClient();
 
 // Extend Express Request type to include user
 declare global {

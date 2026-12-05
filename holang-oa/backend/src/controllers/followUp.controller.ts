@@ -1,11 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { FollowMethod } from '../constants/enums';
 import { z } from 'zod';
 import { AuthRequest } from '../middleware/auth';
 import { isSalesOnlyRole, resolveRole } from '../constants/roles';
-
-const prisma = new PrismaClient();
 
 const createFollowUpSchema = z.object({
   customerId: z.string().min(1, '客户ID不能为空'),

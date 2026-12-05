@@ -1,8 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { AuthRequest } from '../middleware/auth';
-
-const prisma = new PrismaClient();
 
 /**
  * Get all invoices with pagination, search and businessLine filter

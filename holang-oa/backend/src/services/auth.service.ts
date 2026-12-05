@@ -1,8 +1,6 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import bcrypt from 'bcrypt';
 import { AppError } from '../middleware/errorHandler';
-
-const prisma = new PrismaClient();
 
 export interface LoginParams {
   username: string;

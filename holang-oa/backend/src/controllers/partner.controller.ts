@@ -1,10 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { z } from 'zod';
 import { AuthRequest } from '../middleware/auth';
 import { resolveRole, isSalesOnlyRole, ROLES } from '../constants/roles';
-
-const prisma = new PrismaClient();
 
 /**
  * 代理商档案 — 刘总 2026-10-09 拍板 A'（奥卡姆剃刀收敛）

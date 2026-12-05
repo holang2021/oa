@@ -5,10 +5,8 @@
 // 「学习」机制 = 每次对话重新聚合该客户最新资料喂给模型（非模型微调）
 // ============================================================
 
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import * as apiConfigService from '../services/api-config.service';
-
-const prisma = new PrismaClient();
 
 const AI_MODEL = 'deepseek-chat';
 const MAX_FOLLOWUPS = 20; // 上下文跟进条数上限

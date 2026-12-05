@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { leadCustomers } from '../services/lead-crm.service';
 import { CustomerStatus, FollowMethod, ContactType } from '../constants/enums';
 import { z } from 'zod';
@@ -12,8 +12,6 @@ import * as customerGradeService from '../services/customer-grade.service';
 import * as publicPoolService from '../services/public-pool.service';
 import { customerOwnerWhere } from '../repositories/customer.repository';
 import * as apiConfigService from '../services/api-config.service';
-
-const prisma = new PrismaClient();
 
 // Validation schemas
 const createCustomerSchema = z.object({

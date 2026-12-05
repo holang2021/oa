@@ -3,10 +3,8 @@
 // 说明：currencies 表由部署脚本以原生 SQL 幂等创建（避免重新生成 Prisma 客户端），
 // 此处同样用原生 SQL 读写（prisma.$queryRawUnsafe / $executeRawUnsafe），与线上客户端解耦。
 // ============================================================
-import { PrismaClient } from '@prisma/client'
+import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler'
-
-const prisma = new PrismaClient()
 
 export interface CurrencyInput {
   id?: string

@@ -10,12 +10,10 @@
 //   发出邮件没有像素，故 openCount 始终为 0，UI 以 IMAP \Seen 作为「是否已读」近似并注明限制。
 // ============================================================
 
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { ImapFlow } from 'imapflow';
 import { simpleParser, type ParsedMail } from 'mailparser';
 import { decryptSecret } from '../utils/encryption';
-
-const prisma = new PrismaClient();
 
 // 首次全量同步最多拉取的邮件数（按 UID 取最近 N 封），避免超大邮箱一次性拖垮。
 const INITIAL_FULL_SYNC_LIMIT = 2000;

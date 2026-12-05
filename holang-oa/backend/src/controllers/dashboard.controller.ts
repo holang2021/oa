@@ -1,10 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { isLeadRole, resolveRole, ROLES } from '../constants/roles';
 import { confirmationWindow, confirmedSalesRanking } from '../services/confirmed-sales.service';
 import { AuthRequest } from '../middleware/auth';
-
-const prisma = new PrismaClient();
 
 /**
  * Get dashboard statistics

@@ -1,12 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { TargetPeriod } from '../constants/enums';
 import { z } from 'zod';
 import { confirmationMonth, confirmedSalesForUser } from '../services/confirmed-sales.service';
 import { AuthRequest } from '../middleware/auth';
 import { isSalesOnlyRole, resolveRole } from '../constants/roles';
-
-const prisma = new PrismaClient();
 
 const createTargetSchema = z.object({
   userId: z.string().min(1, '用户ID不能为空'),

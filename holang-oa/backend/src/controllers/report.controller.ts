@@ -1,11 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { ReportType } from '../constants/enums';
 import { z } from 'zod';
 import { AuthRequest } from '../middleware/auth';
 import { isSalesOnlyRole, resolveRole } from '../constants/roles';
-
-const prisma = new PrismaClient();
 
 const generateReportSchema = z.object({
   type: z.string(),

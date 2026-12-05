@@ -6,10 +6,8 @@
 
 import fs from 'fs';
 import path from 'path';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import * as apiConfigService from './api-config.service';
-
-const prisma = new PrismaClient();
 
 const CONFIG_DIR = process.env.API_CONFIG_DIR || path.join(process.cwd(), 'config');
 const SETTINGS_FILE = path.join(CONFIG_DIR, 'feishu-wiki.json');

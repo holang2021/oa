@@ -1,12 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { RoleSchema } from '../constants/roles';
 import { z } from 'zod';
 import bcrypt from 'bcrypt';
 import { AuthRequest } from '../middleware/auth';
 import { createAuditLog } from '../repositories/audit-log.repository';
-
-const prisma = new PrismaClient();
 
 // 与 constants/roles.ts 权威角色集保持一致（15 角色），创建用户时 role 不得超出此范围
 const createUserSchema = z.object({

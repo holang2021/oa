@@ -11,10 +11,8 @@
 // ============================================================
 import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
-import { PrismaClient } from '@prisma/client'
+import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler'
-
-const prisma = new PrismaClient()
 
 // ── 企微配置 ──
 const CORPID = process.env.WECOM_CORPID || 'wwe74343b7a90d201f'

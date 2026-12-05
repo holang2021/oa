@@ -3,10 +3,8 @@
 // 说明：field_configs 表由部署脚本以原生 SQL 幂等创建（避免重新生成 Prisma 客户端）。
 // 每个模块的全部字段(FieldMeta[])以 JSON 存于 config_json 列；缺省模块由前端 DEFAULT_FIELD_CONFIGS 兜底。
 // ============================================================
-import { PrismaClient } from '@prisma/client'
+import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler'
-
-const prisma = new PrismaClient()
 
 export interface FieldConfigRow {
   module: string

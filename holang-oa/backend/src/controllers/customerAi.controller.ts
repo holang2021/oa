@@ -5,12 +5,10 @@
 // ============================================================
 
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { AuthRequest } from '../middleware/auth';
 import { isSalesOnlyRole } from '../constants/roles';
 import * as customerAiService from '../services/customerAi.service';
-
-const prisma = new PrismaClient();
 
 /**
  * RBAC：校验当前用户对该客户是否有查看权限（与 customer 列表域隔离一致）

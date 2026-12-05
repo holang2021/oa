@@ -1,12 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { currentScope } from '../middleware/salesType';
 import { assertOrderConfirmed } from '../services/deal-flow.service';
 import { orderPiCurrencies } from '../services/order-pi-currency';
-
-const prisma = new PrismaClient();
 
 const paymentOrderSelect = { id: true, orderCode: true, businessLine: true, piId: true, salesType: true, customerId: true } as const;
 

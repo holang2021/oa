@@ -2,13 +2,11 @@ import { Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { z } from 'zod';
 import { AuthRequest } from '../middleware/auth';
 import * as authService from '../services/auth.service';
 import * as wecomOAuth from '../services/wecom-oauth.service';
-
-const prisma = new PrismaClient();
 
 // Validation schemas
 const loginSchema = z.object({

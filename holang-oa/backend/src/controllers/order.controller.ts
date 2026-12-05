@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { assertContractConfirmed, assertPiConfirmed } from '../services/deal-flow.service';
@@ -8,8 +9,6 @@ import { orderPiCurrencies, piCurrencyCode } from '../services/order-pi-currency
 import { orderNetAmount } from '../services/order-net';
 import { captureOrderConfirmation } from '../services/confirmed-sales.service';
 import { firstConfirmTeamOrder, leadOrders } from '../services/lead-crm.service';
-
-const prisma = new PrismaClient();
 
 function ownedExportSource(userId: string, sourceId: string) {
   return { id: sourceId, salesType: 'EXTERNAL', customer: { salesType: 'EXTERNAL' }, inPublicPool: false,

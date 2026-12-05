@@ -7,13 +7,11 @@
 //   4) 跨域（内销↔外销）禁止转移，保证内外销绝对隔离
 //   5) 安全兜底：最后一个可用管理员不可停用
 // ============================================================
-import { PrismaClient } from '@prisma/client'
+import { prisma } from '../config/database';
 import { randomUUID } from 'crypto'
 import { createAuditLog } from '../repositories/audit-log.repository'
 import { opportunityOwnerWhere } from '../repositories/opportunity.repository'
 import { AppError } from '../middleware/errorHandler'
-
-const prisma = new PrismaClient()
 
 /** 推断用户销售域：ADMIN→ALL；外销角色→EXTERNAL；其余→INTERNAL */
 function inferScope(role: string): 'ALL' | 'INTERNAL' | 'EXTERNAL' {

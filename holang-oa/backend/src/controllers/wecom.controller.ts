@@ -1,13 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import bcrypt from 'bcrypt';
 import { AuthRequest } from '../middleware/auth';
 import * as wecomService from '../services/wecom.service';
 import { mapWecomUserToRole } from '../services/rbac-sync.service';
 import { syncDirectoryReporting } from '../services/reporting-line.service';
 import { AppError } from '../middleware/errorHandler';
-
-const prisma = new PrismaClient();
 
 /**
  * 企微同步新用户的初始密码规则：使用企微 userid 作为初始密码（bcrypt 哈希）。

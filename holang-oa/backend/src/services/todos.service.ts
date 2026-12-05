@@ -8,10 +8,8 @@
 //   - 仅 ADMIN 角色可见、可标记完成
 //   - 标记完成仅改 status，不删记录（留痕可追溯）
 // ============================================================
-import { PrismaClient } from '@prisma/client'
+import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler'
-
-const prisma = new PrismaClient()
 
 interface RawTodo {
   id: string

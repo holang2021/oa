@@ -1,10 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import * as XLSX from 'xlsx';
 import fs from 'fs';
 import { AuthRequest } from '../middleware/auth';
-
-const prisma = new PrismaClient();
 
 type BusinessLine = 'RETAIL' | 'INDUSTRIAL';
 type SalesType = 'INTERNAL' | 'EXTERNAL';

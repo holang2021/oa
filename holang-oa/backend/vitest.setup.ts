@@ -35,7 +35,12 @@ const testDb = path.join(cacheDir, `holang-test-${workerId}.db`);
 
 // 每次都从真实库【文件复制】一份干净副本：避免上次失败残留的残缺副本被复用
 // （残缺副本缺新列会永久导致 P2022）。仅读字节，绝不开连接改真实库。
+fs.rmSync(`${testDb}-wal`, { force: true });
+fs.rmSync(`${testDb}-shm`, { force: true });
 fs.copyFileSync(realDb, testDb);
+if (fs.existsSync(`${realDb}-wal`)) {
+  fs.copyFileSync(`${realDb}-wal`, `${testDb}-wal`);
+}
 
 // Prisma 以 file:<绝对路径> 形式解析（与 .env 中 DATABASE_URL 格式一致）
 process.env.DATABASE_URL = `file:${testDb}`;
@@ -49,11 +54,10 @@ process.env.LOG_LEVEL = 'silent';
 //    应用到「测试库副本」，保证测试可跑新字段。绝不触碰源数据库。
 //    注意：必须【先设置 DATABASE_URL 再动态 import prisma】，否则 PrismaClient
 //    单例会在 import 时捕获 .env 中的真实库 URL（ESM import 提升），导致误改真实库。
-async function applyMigration(migrationDir: string, label: string) {
-  const migrationSql = path.join(backendDir, 'prisma', 'migrations', migrationDir, 'migration.sql');
-  if (!fs.existsSync(migrationSql)) return;
+async function applySqlFile(sqlPath: string, label: string) {
+  if (!fs.existsSync(sqlPath)) return;
   const { prisma } = await import('./src/config/database');
-  const raw = fs.readFileSync(migrationSql, 'utf-8');
+  const raw = fs.readFileSync(sqlPath, 'utf-8');
   // 先去掉纯注释行（以 -- 开头的整行），避免「注释 + 语句」同段时被整段丢弃，
   // 否则 CREATE TABLE / ALTER 等会被误删导致列缺失。
   const sql = raw
@@ -77,7 +81,14 @@ async function applyMigration(migrationDir: string, label: string) {
   }
 }
 
+async function applyMigration(migrationDir: string, label: string) {
+  const migrationSql = path.join(backendDir, 'prisma', 'migrations', migrationDir, 'migration.sql');
+  await applySqlFile(migrationSql, label);
+}
+
 // 批次1-A：客户等级 + 公海（既有关联）
 await applyMigration('batch1a_customer_grade_public_pool', 'batch1a');
 // 批次1-B：MVP 闭环（合同扩展 + 外销 PI 表 + 关联字段）。仅作用于测试库副本，绝不碰真实库。
 await applyMigration('batch1b_mvp_closed_loop', 'batch1b');
+// RBAC 菜单权限表（体外 DDL，确保测试库副本幂等就绪）
+await applySqlFile(path.join(backendDir, 'sql', 'setup_rbac_menu.sql'), 'rbac_menu');

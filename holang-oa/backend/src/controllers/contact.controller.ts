@@ -1,9 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../config/database';
 import { AuthRequest } from '../middleware/auth';
 import { createAuditLog } from '../repositories/audit-log.repository';
-
-const prisma = new PrismaClient();
 
 /**
  * Get all contacts with pagination, search and customerId filter
