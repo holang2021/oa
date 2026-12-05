@@ -30,6 +30,7 @@ describe('OA 直属关系持久化与外销主管边界', () => {
     await prisma.order.create({ data: { customerId: cust, salesType: 'INTERNAL', salesOwnerId: rep.id } });
     await prisma.order.create({ data: { customerId: cust, salesType: 'EXTERNAL' } });
     expect((await leadCustomers(lead,{})).list.map(item=>item.id).sort()).toEqual([customerId(lead.id),cust].sort());
+    expect((await leadCustomers(lead,{ view: 'mine' })).list.map(item=>item.id)).toEqual([customerId(lead.id)]);
     expect((await leadOrders(lead,{})).list.map(item=>item.id).sort()).toEqual([orderId(lead.id),orderId(rep.id)].sort());
     await expect(leadCustomers(lead,{},customerId(peer.id))).rejects.toMatchObject({ statusCode:404 });
     await expect(leadOrders(lead,{},orderId(junior.id))).rejects.toMatchObject({ statusCode:404 });

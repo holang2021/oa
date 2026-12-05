@@ -124,6 +124,7 @@ export const listPool = async (req: AuthRequest, res: Response, next: NextFuncti
   try {
     const q = req.query as Record<string, string>;
     const result = await oppService.listPool(toServiceContext(req), {
+      salesType: q.salesType,
       search: q.search,
       skip: q.page ? (parseInt(q.page) - 1) * (parseInt(q.pageSize) || 20) : 0,
       take: parseInt(q.pageSize) || 20,

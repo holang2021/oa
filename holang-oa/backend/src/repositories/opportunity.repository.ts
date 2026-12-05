@@ -3,6 +3,7 @@
 // Repository 层独占 Prisma 写权限（门禁规则2）。
 // ============================================================
 import { prisma } from '../config/database';
+import { Prisma } from '@prisma/client';
 
 export interface CreateOpportunityInput {
   name: string;
@@ -27,7 +28,7 @@ export interface OpportunityFilter {
   customerId?: string;
   salesOwnerId?: string;
   salesType?: string;
-  inPublicPool?: boolean;
+  poolOnly?: boolean;
   ownerId?: string;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
@@ -92,6 +93,11 @@ export async function findOpportunityById(id: string) {
   });
 }
 
+export function opportunityOwnerWhere(ownerId: string | null): Prisma.OpportunityWhereInput {
+  if (ownerId === null) return { ownerId: null, salesOwnerId: null };
+  return { OR: [{ ownerId }, { ownerId: null, salesOwnerId: ownerId }] };
+}
+
 export async function findOpportunities(filter: OpportunityFilter) {
   const where: Record<string, unknown> = {};
   if (filter.search) {
@@ -104,16 +110,11 @@ export async function findOpportunities(filter: OpportunityFilter) {
   if (filter.customerId) where.customerId = filter.customerId;
   if (filter.salesType) where.salesType = filter.salesType.toUpperCase();
   if (filter.salesOwnerId) where.salesOwnerId = filter.salesOwnerId;
-  if (typeof filter.inPublicPool === 'boolean') where.inPublicPool = filter.inPublicPool;
   if (filter.ownerId) where.ownerId = filter.ownerId;
   if (filter.mineForUserId !== undefined) {
-    where.inPublicPool = false;
-    where.AND = [{
-      OR: [
-        { ownerId: filter.mineForUserId },
-        { ownerId: null, salesOwnerId: filter.mineForUserId },
-      ],
-    }];
+    where.AND = opportunityOwnerWhere(filter.mineForUserId);
+  } else if (filter.poolOnly) {
+    where.AND = opportunityOwnerWhere(null);
   }
 
   const [list, total] = await Promise.all([
@@ -134,7 +135,7 @@ export async function findOpportunities(filter: OpportunityFilter) {
     }),
     prisma.opportunity.count({ where }),
   ]);
-  return { list, total };
+  return { list: list.map(row => ({ ...row, inPublicPool: row.ownerId === null && row.salesOwnerId === null })), total };
 }
 
 export async function updateOpportunity(
@@ -189,20 +190,16 @@ export async function removeOpportunity(id: string) {
   return prisma.opportunity.delete({ where: { id } });
 }
 
-/** 公海认领（D2） */
-export async function claimOpportunity(id: string, ownerId: string) {
-  return prisma.opportunity.update({
-    where: { id },
-    data: { inPublicPool: false, ownerId, salesOwnerId: ownerId },
-  });
-}
-
-/** 退回公海（D2） */
-export async function returnOpportunityToPool(id: string) {
-  return prisma.opportunity.update({
-    where: { id },
-    data: { inPublicPool: true, ownerId: null, salesOwnerId: null },
-  });
+export async function changeOpportunityOwner(id: string, salesType: string | null, previous: string | null, next: string | null) {
+  try {
+    return await prisma.opportunity.update({
+      where: { id, salesType, AND: opportunityOwnerWhere(previous) },
+      data: { inPublicPool: next === null, ownerId: next, salesOwnerId: next },
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') return null;
+    throw error;
+  }
 }
 
 /** 商机漏斗（D3 辅助） */

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { prisma } from '../config/database';
 import * as oppService from '../services/opportunity.service';
+import { executeOffboarding, previewOffboarding } from '../services/offboarding.service';
 import { AppError } from '../middleware/errorHandler';
 import type { ServiceContext } from '../services/types';
 
@@ -120,6 +121,62 @@ describe('D3 单元：商机新建 + 服务端域强制', () => {
 });
 
 describe('D3 单元：商机列表/详情域过滤', () => {
+  it('无主未标记商机：仅在本域公海，认领、交接、退回后原记录始终只出现一次', async () => {
+    const first = await prisma.user.create({ data: { name: MARK + '_交出人', role: 'INTERNAL_SALES' } });
+    const seller = ctx('INTERNAL', first.id);
+    const successor = ctx('INTERNAL', colleagueId);
+    const search = MARK + '_唯一归属';
+    const row = await prisma.opportunity.create({ data: { name: search, customerId: internalCustId, salesType: 'INTERNAL' } });
+    const lists = async () => Promise.all([
+      oppService.listPool(seller, { search }),
+      oppService.listOpportunities({ search }, seller, 'mine'),
+      oppService.listOpportunities({ search }, successor, 'mine'),
+    ].map(async result => (await result).list.map(item => item.id)));
+    expect(await lists()).toEqual([[row.id], [], []]);
+    expect((await oppService.listPool(ctx('EXTERNAL'), { search })).total).toBe(0);
+    expect((await oppService.listPool(ctx('ALL'), { search, salesType: 'EXTERNAL' })).total).toBe(0);
+    await expect(oppService.claimOpportunityPool(row.id, ctx('EXTERNAL'))).rejects.toMatchObject({ statusCode: 403 });
+    await oppService.claimOpportunityPool(row.id, seller);
+    expect(await lists()).toEqual([[], [row.id], []]);
+    const unrelated = await prisma.opportunity.create({ data: {
+      name: MARK + '_不可误转', customerId: internalCustId, salesType: 'INTERNAL',
+      ownerId: ctx('INTERNAL').userId, salesOwnerId: first.id,
+    } });
+    expect((await previewOffboarding(first.id)).stats.opportunities).toBe(1);
+    expect((await executeOffboarding({ userId: first.id, mode: 'transfer', targetUserId: colleagueId, customerIds: [] }, null)).oppTransferred).toBe(1);
+    expect((await prisma.opportunity.findUniqueOrThrow({ where: { id: unrelated.id } })).ownerId).toBe(ctx('INTERNAL').userId);
+    expect(await lists()).toEqual([[], [], [row.id]]);
+    await expect(oppService.returnOpportunityPool(row.id, seller)).rejects.toMatchObject({ statusCode: 403 });
+    await oppService.returnOpportunityPool(row.id, successor);
+    expect(await lists()).toEqual([[row.id], [], []]);
+  });
+
+  it('两人同时认领同一商机，仅一人成功，仅成功者名下可见', async () => {
+    const search = MARK + '_同时认领';
+    const row = await prisma.opportunity.create({ data: { name: search, customerId: internalCustId, salesType: 'INTERNAL' } });
+    const sellers = [ctx('INTERNAL'), ctx('INTERNAL', colleagueId)];
+    const results = await Promise.allSettled(sellers.map(seller => oppService.claimOpportunityPool(row.id, seller)));
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find(result => result.status === 'rejected')).toMatchObject({ reason: { statusCode: 409 } });
+    for (const [index, seller] of sellers.entries()) {
+      const { list } = await oppService.listOpportunities({ search }, seller, 'mine');
+      expect(list.map(item => item.id)).toEqual(results[index].status === 'fulfilled' ? [row.id] : []);
+    }
+    expect((await oppService.listPool(sellers[0], { search })).total).toBe(0);
+  });
+
+  it('存量公海标记与负责人冲突时，以负责人为准，不开放抢领或代退', async () => {
+    const search = MARK + '_旧标记';
+    const seller = ctx('INTERNAL');
+    const row = await prisma.opportunity.create({ data: {
+      name: search, customerId: internalCustId, salesType: 'INTERNAL', inPublicPool: true, salesOwnerId: seller.userId,
+    } });
+    expect((await oppService.listPool(seller, { search })).total).toBe(0);
+    expect((await oppService.listOpportunities({ search }, seller, 'mine')).list.map(item => item.id)).toEqual([row.id]);
+    await expect(oppService.claimOpportunityPool(row.id, ctx('ALL'))).rejects.toMatchObject({ statusCode: 409 });
+    await expect(oppService.returnOpportunityPool(row.id, ctx('INTERNAL', colleagueId))).rejects.toMatchObject({ statusCode: 403 });
+  });
+
   it('CR-04：销售默认列表和我的商机均按本人归属，认领后可分页、退回后不可见', async () => {
     const seller = ctx('INTERNAL');
     const colleague = ctx('INTERNAL', colleagueId);

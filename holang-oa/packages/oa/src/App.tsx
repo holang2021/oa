@@ -105,13 +105,13 @@ function App() {
         <Route path="/products/:id/edit" element={<Guard><ProductForm /></Guard>} />
 
         {/* CRM · 内销 */}
-        <Route path="/domestic/customers" element={<Guard><Customers /></Guard>} />
+        <Route path="/domestic/customers" element={<Guard><Customers key={`internal-${user?.id}`} /></Guard>} />
         <Route path="/domestic/customers/new" element={<Guard><CustomerForm /></Guard>} />
         <Route path="/domestic/customers/:id/edit" element={<Guard><CustomerForm /></Guard>} />
         <Route path="/domestic/customers/:id" element={<Guard><CustomerDetail /></Guard>} />
         <Route path="/domestic/contacts/:contactId" element={<Guard><ContactDetail /></Guard>} />
-        <Route path="/domestic/leads" element={<Guard><LeadPool /></Guard>} />
-        <Route path="/domestic/leads/:id" element={<Guard><LeadDetail /></Guard>} />
+        <Route path="/domestic/leads" element={<Guard><LeadPool key={`internal-${user?.id}`} /></Guard>} />
+        <Route path="/domestic/leads/:id" element={<Guard><LeadDetail key={`internal-${user?.id}`} /></Guard>} />
         <Route path="/domestic/opportunities" element={<Guard><OppPool /></Guard>} />
         <Route path="/domestic/opportunities/new" element={<Guard><OpportunityForm /></Guard>} />
         <Route path="/domestic/opportunities/:id/edit" element={<Guard><OpportunityForm /></Guard>} />
@@ -135,12 +135,13 @@ function App() {
         <Route path="/domestic/collections/:id" element={<Guard><PaymentDetail /></Guard>} />
 
         {/* CRM · 外销 */}
-        <Route path="/export/customers" element={<Guard>{user?.role === 'EXTERNAL_LEAD' ? <LeadTeamRecords kind="customers" /> : <Customers />}</Guard>} />
+        <Route path="/export/customers" element={<Guard>{user?.role === 'EXTERNAL_LEAD' ? <LeadTeamRecords kind="customers" /> : <Customers key={`external-${user?.id}`} />}</Guard>} />
         <Route path="/export/customers/new" element={<Guard><CustomerForm /></Guard>} />
         <Route path="/export/customers/:id/edit" element={<Guard><CustomerForm /></Guard>} />
         <Route path="/export/customers/:id" element={<Guard>{user?.role === 'EXTERNAL_LEAD' ? <LeadTeamRecords kind="customers" /> : <CustomerDetail />}</Guard>} />
         <Route path="/export/contacts/:contactId" element={<Guard><ContactDetail /></Guard>} />
-        <Route path="/export/leads" element={<Guard><LeadPool /></Guard>} />
+        <Route path="/export/leads" element={<Guard><LeadPool key={`external-${user?.id}`} /></Guard>} />
+        <Route path="/export/leads/:id" element={<Guard><LeadDetail key={`external-${user?.id}`} /></Guard>} />
         <Route path="/export/opportunities" element={<Guard><OppPool key="export-opportunities" /></Guard>} />
         <Route path="/export/opportunities/new" element={<Guard><OpportunityForm /></Guard>} />
         <Route path="/export/opportunities/:id/edit" element={<Guard><OpportunityForm /></Guard>} />

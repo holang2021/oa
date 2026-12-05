@@ -77,7 +77,7 @@ describe('D2 单元：公海认领服务端域强制', () => {
 describe('D2 单元：公海列表服务端域过滤', () => {
   it('内销销售列公海 => 仅 INTERNAL', async () => {
     // 确保两个都在公海
-    await prisma.customer.update({ where: { id: externalPoolId }, data: { inPublicPool: true, ownerId: null } });
+    await prisma.customer.update({ where: { id: externalPoolId }, data: { inPublicPool: true, ownerId: null, salesOwnerId: null } });
     const { list } = await pool.listPoolCustomers(ctx('INTERNAL'), {});
     expect(list.length).toBeGreaterThan(0);
     expect(list.every((c: any) => c.salesType === 'INTERNAL')).toBe(true);

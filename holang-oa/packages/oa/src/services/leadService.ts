@@ -77,6 +77,7 @@ function mapLead(r: LeadRaw): Lead {
 }
 
 export interface LeadQuery {
+  view?: 'mine' | 'pool'
   page?: number
   pageSize?: number
   search?: string
@@ -84,8 +85,9 @@ export interface LeadQuery {
   salesType?: string
 }
 
-export async function getLeads(params: LeadQuery = {}): Promise<{ list: Lead[]; pagination: PaginatedData<Lead>['pagination'] }> {
-  const res = await api.get<PaginatedData<Lead>>('/leads', {
+export async function getLeads(params: LeadQuery = {}) {
+  const res = await api.get<PaginatedData<Lead> & { statusCounts: { status: string; count: number }[] }>('/leads', {
+    view: params.view,
     page: params.page || 1,
     pageSize: params.pageSize || 20,
     search: params.search,
@@ -94,13 +96,13 @@ export async function getLeads(params: LeadQuery = {}): Promise<{ list: Lead[]; 
   })
   if (res.code === 0 && res.data) {
     const list = Array.isArray(res.data.list) ? res.data.list.map(mapLead) : []
-    return { list, pagination: res.data.pagination }
+    return { list, pagination: res.data.pagination, statusCounts: res.data.statusCounts }
   }
-  return { list: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 } }
+  throw new Error('加载线索失败')
 }
 
-export async function getLeadById(id: string): Promise<Lead | null> {
-  const res = await api.get<LeadRaw>(`/leads/${id}`)
+export async function getLeadById(id: string, salesType: string): Promise<Lead | null> {
+  const res = await api.get<LeadRaw>(`/leads/${id}`, { salesType })
   if (res.code === 0 && res.data) return mapLead(res.data)
   return null
 }

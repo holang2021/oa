@@ -10,6 +10,7 @@
 import { PrismaClient } from '@prisma/client'
 import { randomUUID } from 'crypto'
 import { createAuditLog } from '../repositories/audit-log.repository'
+import { opportunityOwnerWhere } from '../repositories/opportunity.repository'
 import { AppError } from '../middleware/errorHandler'
 
 const prisma = new PrismaClient()
@@ -54,7 +55,7 @@ export async function previewOffboarding(userId: string): Promise<OffboardingPre
       orderBy: { companyName: 'asc' },
     }),
     prisma.opportunity.findMany({
-      where: { salesOwnerId: userId },
+      where: opportunityOwnerWhere(userId),
       select: { id: true, name: true, salesType: true },
     }),
     prisma.followUp.count({ where: { userId } }),
@@ -189,7 +190,7 @@ export async function executeOffboarding(
     let oppTransferred = 0
     let oppToPool = 0
     const opps = await tx.opportunity.findMany({
-      where: { salesOwnerId: userId },
+      where: opportunityOwnerWhere(userId),
       select: { id: true, salesType: true },
     })
     for (const o of opps) {

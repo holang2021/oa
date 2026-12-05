@@ -3,6 +3,7 @@
 // Repository 层独占 Prisma 写权限（门禁规则2）。Controller/Service 不碰 Prisma。
 // ============================================================
 import { prisma } from '../config/database';
+import { Prisma } from '@prisma/client';
 import type { CustomerGrade } from '../services/types';
 
 export interface CustomerContactInput {
@@ -120,6 +121,12 @@ export async function findCustomerById(id: string) {
   return prisma.customer.findUnique({ where: { id } });
 }
 
+export function customerOwnerWhere(owner: string | string[] | null): Prisma.CustomerWhereInput {
+  if (owner === null) return { salesOwnerId: null, ownerId: null };
+  const selected = Array.isArray(owner) ? { in: owner } : owner;
+  return { OR: [{ salesOwnerId: selected }, { salesOwnerId: null, ownerId: selected }] };
+}
+
 export async function findCustomers(filter: CustomerFilter) {
   const where: Record<string, unknown> = {};
   const and: Record<string, unknown>[] = [];
@@ -135,8 +142,7 @@ export async function findCustomers(filter: CustomerFilter) {
   if (filter.salesType) where.salesType = filter.salesType.toUpperCase();
   if (filter.salesOwnerId) where.salesOwnerId = filter.salesOwnerId;
   if (filter.includeUnassignedAsPool) {
-    // 兼容历史导入客户：未分配负责人时先按公海可见，认领后才正式绑定负责人。
-    and.push({ OR: [{ inPublicPool: true }, { salesOwnerId: null }] });
+    and.push(customerOwnerWhere(null));
   } else if (typeof filter.inPublicPool === 'boolean') {
     where.inPublicPool = filter.inPublicPool;
   }
@@ -150,13 +156,13 @@ export async function findCustomers(filter: CustomerFilter) {
         salesOwner: { select: { id: true, name: true } },
         _count: { select: { opportunities: true, followUps: true } },
       },
-      orderBy: { [filter.sortBy ?? 'createdAt']: filter.sortOrder ?? 'desc' },
+      orderBy: [{ [filter.sortBy ?? 'createdAt']: filter.sortOrder ?? 'desc' }, { id: 'asc' }],
       skip: filter.skip ?? 0,
       take: filter.take ?? 20,
     }),
     prisma.customer.count({ where }),
   ]);
-  return { list, total };
+  return { list: list.map(row => ({ ...row, inPublicPool: row.salesOwnerId === null && row.ownerId === null })), total };
 }
 
 /** 更新客户等级与频次字段（D1） */
@@ -186,20 +192,16 @@ export async function countByGrade(): Promise<Record<string, number>> {
   return result;
 }
 
-/** 公海认领：移出公海 + 绑定 owner（D2） */
-export async function claimCustomer(id: string, ownerId: string) {
-  return prisma.customer.update({
-    where: { id },
-    data: { inPublicPool: false, ownerId, salesOwnerId: ownerId },
-  });
-}
-
-/** 退回公海：标记公海 + 解绑 owner（D2） */
-export async function returnCustomerToPool(id: string) {
-  return prisma.customer.update({
-    where: { id },
-    data: { inPublicPool: true, ownerId: null, salesOwnerId: null },
-  });
+export async function changeCustomerOwner(id: string, salesType: string | null, previous: string | null, next: string | null) {
+  try {
+    return await prisma.customer.update({
+      where: { id, salesType, AND: customerOwnerWhere(previous) },
+      data: { inPublicPool: next === null, salesOwnerId: next, ownerId: next },
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') return null;
+    throw error;
+  }
 }
 
 /** 扫描到期跟进客户（供 1-D 统一待办聚合；D1 频次任务） */

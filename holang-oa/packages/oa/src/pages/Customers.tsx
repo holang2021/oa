@@ -35,6 +35,10 @@ export default function Customers() {
 
   // 公海客户
   const [poolCustomers, setPoolCustomers] = useState<Customer[]>([])
+  const [poolPage, setPoolPage] = useState(1)
+  const [poolTotal, setPoolTotal] = useState(0)
+  const poolPages = Math.max(1, Math.ceil(poolTotal / pageSize))
+  const [refresh, setRefresh] = useState(0)
   const [poolLoading, setPoolLoading] = useState(false)
   const [poolError, setPoolError] = useState('')
   const [poolMsg, setPoolMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -48,7 +52,7 @@ export default function Customers() {
     setLoading(true)
     setError('')
     try {
-      const result = await getCustomers({ page, pageSize, search, salesType, country: countryFilter,
+      const result = await getCustomers({ view: 'mine', page, pageSize, search, salesType, country: countryFilter,
         businessLine: lineFilter, includeCountries: true })
       if (requestId !== latestCustomerRequest.current) return
       if (!result.ok) {
@@ -73,15 +77,24 @@ export default function Customers() {
 
   // 拉取「公海客户」
   const loadPool = async () => {
+    const requestId = ++latestCustomerRequest.current
     setPoolLoading(true)
     setPoolError('')
     try {
-      const result = await getPoolCustomers({ salesType })
+      const result = await getPoolCustomers({ salesType, page: poolPage, pageSize })
+      if (requestId !== latestCustomerRequest.current) return
+      if (!result.ok) throw new Error('加载公海客户失败')
+      setPoolTotal(result.pagination.total)
+      const lastPage = Math.max(1, result.pagination.totalPages)
+      if (poolPage > lastPage) {
+        setPoolPage(lastPage)
+        return
+      }
       setPoolCustomers(result.list)
     } catch {
-      setPoolError('加载公海客户失败')
+      if (requestId === latestCustomerRequest.current) setPoolError('加载公海客户失败')
     } finally {
-      setPoolLoading(false)
+      if (requestId === latestCustomerRequest.current) setPoolLoading(false)
     }
   }
 
@@ -89,10 +102,13 @@ export default function Customers() {
     setPoolMsg(null)
     setMineMsg(null)
     setDeleteId(null)
+  }, [tab, search, salesType, page, poolPage, countryFilter, lineFilter])
+
+  useEffect(() => {
     if (tab === 'mine') loadCustomers()
     else loadPool()
     return () => { latestCustomerRequest.current++ }
-  }, [tab, search, salesType, page, countryFilter, lineFilter])
+  }, [tab, search, salesType, page, poolPage, countryFilter, lineFilter, refresh])
 
   const handleDelete = (id: string) => {
     // TODO: 调用后端删除 API
@@ -107,7 +123,7 @@ export default function Customers() {
       const res = await claimCustomer(id)
       if (res.code === 0) {
         setPoolMsg({ ok: true, text: t('pool.claimed') })
-        await loadPool()
+        setRefresh(value => value + 1)
       } else {
         setPoolMsg({ ok: false, text: res.message || t('pool.claim') + '失败' })
       }
@@ -125,7 +141,7 @@ export default function Customers() {
       const res = await returnCustomer(id)
       if (res.code === 0) {
         setMineMsg({ ok: true, text: t('pool.returned') })
-        await loadCustomers()
+        setRefresh(value => value + 1)
       } else {
         setMineMsg({ ok: false, text: res.message || t('pool.return') + '失败' })
       }
@@ -160,7 +176,7 @@ export default function Customers() {
     )
   }
 
-  const canReturn = (c: Customer) => c.salesOwnerId === currentUserId || isCurrentUserAdmin()
+  const canReturn = (c: Customer) => (c.salesOwnerId ?? c.ownerId) === currentUserId || isCurrentUserAdmin()
 
   const isPool = tab === 'pool'
   const hasActiveFilter = !!search.trim() || !!countryFilter || !!lineFilter
@@ -172,7 +188,7 @@ export default function Customers() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2">
           {salesTypeBadge(salesType)}
-          {isPool ? t('pool.public') : t('pool.mine')} ({isPool ? poolCustomers.length : total}条)
+          {isPool ? t('pool.public') : t('pool.mine')} ({isPool ? poolTotal : total}条)
         </h1>
         {!isPool && (
           <button onClick={() => navigate(`${basePath}/customers/new`)} className="btn-primary inline-flex items-center gap-2 self-start sm:self-auto">
@@ -326,7 +342,7 @@ export default function Customers() {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-center">{levelBadge(c.level)}</td>
-                      <td className="px-4 py-3 text-gray-600">{c.salesPerson}</td>
+                      <td className="px-4 py-3 text-gray-600">{user?.name || '本人'}</td>
                       <td className="px-4 py-3 text-gray-500 text-xs">{c.createdAt ? new Date(c.createdAt).toLocaleDateString('zh-CN') : ''}</td>
                       <td className="px-4 py-3 text-right">
                         <div className="inline-flex gap-1">
@@ -402,7 +418,7 @@ export default function Customers() {
                   <span className="inline-flex items-center gap-1"><Mail size={12} /> {c.contactEmail}</span>
                 </div>
                 <div className="flex items-center justify-between pt-2 border-t border-gray-50">
-                  <span className="text-xs text-gray-400">{c.salesPerson} · {c.createdAt ? new Date(c.createdAt).toLocaleDateString('zh-CN') : ''}</span>
+                  <span className="text-xs text-gray-400">{user?.name || '本人'} · {c.createdAt ? new Date(c.createdAt).toLocaleDateString('zh-CN') : ''}</span>
                   <div className="flex gap-1">
                     <button onClick={(e) => { e.stopPropagation(); navigate(`${basePath}/customers/${c.id}/edit`) }} className="p-1.5 rounded hover:bg-brand-50 text-brand-600"><Edit size={15} /></button>
                     <button onClick={(e) => { e.stopPropagation(); setDeleteId(c.id) }} className="p-1.5 rounded hover:bg-red-50 text-red-500"><Trash2 size={15} /></button>
@@ -469,7 +485,7 @@ export default function Customers() {
                           {businessLineBadge(c.businessLine)}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-gray-600">{c.salesPerson || '-'}</td>
+                      <td className="px-4 py-3 text-gray-600">未分配</td>
                       <td className="px-4 py-3 text-right">
                         <button
                           onClick={(e) => { e.stopPropagation(); handleClaim(c.id) }}
@@ -504,7 +520,7 @@ export default function Customers() {
                   <span className="text-xs text-gray-500">{c.industry}</span>
                 </div>
                 <div className="flex items-center justify-between pt-2 border-t border-gray-50">
-                  <span className="text-xs text-gray-400">{c.salesPerson || '-'}</span>
+                  <span className="text-xs text-gray-400">未分配</span>
                   <button
                     onClick={(e) => { e.stopPropagation(); handleClaim(c.id) }}
                     disabled={actionLoading[c.id]}
@@ -516,6 +532,14 @@ export default function Customers() {
               </div>
             ))
           )}
+        </div>
+      )}
+
+      {isPool && !poolLoading && !poolError && poolPages > 1 && (
+        <div className="flex items-center justify-center gap-3 py-2">
+          <button onClick={() => setPoolPage(poolPage - 1)} disabled={poolPage <= 1} className="btn-secondary text-xs">上一页</button>
+          <span className="text-xs text-gray-500">共 {poolTotal} 条，第 {poolPage}/{poolPages} 页</span>
+          <button onClick={() => setPoolPage(poolPage + 1)} disabled={poolPage >= poolPages} className="btn-secondary text-xs">下一页</button>
         </div>
       )}
 

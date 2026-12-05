@@ -249,5 +249,5 @@ export async function getForecast(ctx: ServiceContext, salesOwnerId?: string) {
 // ── 公海透传（D2）──
 export const claimOpportunityPool = (id: string, ctx: ServiceContext) => pool.claimOpportunity(id, ctx);
 export const returnOpportunityPool = (id: string, ctx: ServiceContext) => pool.returnOpportunity(id, ctx);
-export const listPool = (ctx: ServiceContext, filter: { search?: string; skip?: number; take?: number }) =>
+export const listPool = (ctx: ServiceContext, filter: { search?: string; salesType?: string; skip?: number; take?: number }) =>
   pool.listPoolOpportunities(ctx, filter);

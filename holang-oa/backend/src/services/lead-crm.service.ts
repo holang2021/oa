@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler';
 import { leadOwnerIds } from './reporting-line.service';
+import { customerOwnerWhere } from '../repositories/customer.repository';
 import { captureOrderConfirmation } from './confirmed-sales.service';
 import { orderNetAmount } from './order-net';
 import { orderPiCurrencies } from './order-pi-currency';
@@ -46,9 +47,9 @@ export async function leadOrders(actor: Actor, query: Record<string, unknown>, i
 
 export async function leadCustomers(actor: Actor, query: Record<string, unknown>, id?: string) {
   return prisma.$transaction(async tx => {
-    const owners = await leadOwnerIds(tx, actor);
-    const where: Prisma.CustomerWhereInput = { id, salesType: 'EXTERNAL', inPublicPool: false,
-      OR: [{ ownerId: { in: owners } }, { ownerId: null, salesOwnerId: { in: owners } }] };
+    const team = await leadOwnerIds(tx, actor);
+    const owners = query.view === 'mine' ? team.filter(owner => owner === actor.id) : team;
+    const where: Prisma.CustomerWhereInput = { id, salesType: 'EXTERNAL', ...customerOwnerWhere(owners) };
     const { page, pageSize, skip } = pageArgs(query);
     const [total, list] = await Promise.all([tx.customer.count({ where }), tx.customer.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       skip, take: pageSize, include: { contacts: !!id, salesOwner: { select: { id: true, name: true } } } })]);

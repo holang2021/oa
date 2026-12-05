@@ -1,8 +1,7 @@
 import { useState, useEffect } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
-import { Search, Filter, ChevronDown, Eye, UserPlus, Phone, Mail } from 'lucide-react'
-import { getLeads, type Lead } from '../services/leadService'
-import { useI18n } from '../i18n/I18nContext'
+import { useNavigate, useLocation, useSearchParams } from 'react-router-dom'
+import { Search, Filter, ChevronDown, Eye, Phone, Mail } from 'lucide-react'
+import { getLeads } from '../services/leadService'
 
 const STATUS_MAP: Record<string, string> = {
   PENDING: '未联系',
@@ -17,46 +16,33 @@ function getStatusLabel(status: string): string {
 }
 
 export default function LeadPool() {
-  const { t } = useI18n()
   const nav = useNavigate()
   const location = useLocation()
   const isExportRoute = location.pathname.startsWith('/export')
   const basePath = isExportRoute ? '/export' : '/domestic'
   const salesType = isExportRoute ? 'EXTERNAL' : 'INTERNAL'
+  const [params, setParams] = useSearchParams()
+  const view = params.get('view') === 'mine' ? 'mine' : 'pool'
+  const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [showFilter, setShowFilter] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [pool, setPool] = useState<Lead[]>([])
+  const key = JSON.stringify([view, salesType, page, search, statusFilter])
+  const [result, setResult] = useState<{ key: string; data?: Awaited<ReturnType<typeof getLeads>> }>()
+  const loading = result?.key !== key
+  const data = !loading ? result?.data : undefined
+  const error = !loading && !data ? '加载线索失败' : ''
 
   useEffect(() => {
-    loadLeads()
-  }, [])
-
-  const loadLeads = async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const result = await getLeads({ pageSize: 100, salesType })
-      // 公海池：未分配的线索
-      setPool(result.list.filter(l => !l.assignedTo))
-    } catch {
-      setError('加载线索失败')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const filtered = pool.filter(l => {
-    const matchSearch = !search ||
-      (l.customerName || '').includes(search) ||
-      (l.contactName || '').includes(search) ||
-      (l.code || '').includes(search) ||
-      (l.phone || '').includes(search)
-    const matchStatus = !statusFilter || getStatusLabel(l.status) === statusFilter
-    return matchSearch && matchStatus
-  })
+    let active = true
+    getLeads({ view, page, pageSize: 20, salesType, search, status: statusFilter }).then(response => {
+      if (!active) return
+      const last = Math.max(1, response.pagination.totalPages)
+      if (page > last) setPage(last)
+      else setResult({ key, data: response })
+    }).catch(() => { if (active) setResult({ key }) })
+    return () => { active = false }
+  }, [view, salesType, page, search, statusFilter, key])
 
   const getStatusColor = (status: string) => {
     const label = getStatusLabel(status)
@@ -67,26 +53,31 @@ export default function LeadPool() {
     return 'bg-gray-100 text-gray-700'
   }
 
-  const uncontacted = pool.filter(l => getStatusLabel(l.status) === '未联系').length
-  const following = pool.filter(l => getStatusLabel(l.status) === '跟进中').length
-  const invalid = pool.filter(l => getStatusLabel(l.status) === '无效').length
+  const count = (label: string) => data?.statusCounts.reduce((sum, row) => sum + (getStatusLabel(row.status) === label ? row.count : 0), 0) ?? '—'
 
   return (
     <div className="space-y-5">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-bold text-gray-900">线索公海池</h1>
-          <p className="text-xs text-gray-500 mt-1">所有销售共享的线索资源池，可认领后跟进</p>
+          <h1 className="text-xl font-bold text-gray-900">{isExportRoute ? '外销' : '内销'}线索</h1>
+          <p className="text-xs text-gray-500 mt-1">{view === 'mine' ? '仅显示由本人负责的线索。' : '仅显示本销售域尚未分配负责人的线索。'}</p>
         </div>
+      </div>
+
+      <div className="flex gap-2">
+        {(['mine', 'pool'] as const).map(tab => (
+          <button key={tab} aria-pressed={view === tab} className={view === tab ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => { setPage(1); setParams({ view: tab }) }}>{tab === 'mine' ? '我的线索' : '线索公海'}</button>
+        ))}
       </div>
 
       {/* Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="card-sm"><p className="text-xs text-gray-500">公海池总数</p><p className="text-lg font-bold">{pool.length}</p></div>
-        <div className="card-sm"><p className="text-xs text-gray-500">未联系</p><p className="text-lg font-bold text-gray-600">{uncontacted}</p></div>
-        <div className="card-sm"><p className="text-xs text-gray-500">跟进中</p><p className="text-lg font-bold text-blue-600">{following}</p></div>
-        <div className="card-sm"><p className="text-xs text-gray-500">无效</p><p className="text-lg font-bold text-red-600">{invalid}</p></div>
+        <div className="card-sm"><p className="text-xs text-gray-500">当前结果总数</p><p className="text-lg font-bold">{data?.pagination.total ?? '—'}</p></div>
+        <div className="card-sm"><p className="text-xs text-gray-500">未联系</p><p className="text-lg font-bold text-gray-600">{count('未联系')}</p></div>
+        <div className="card-sm"><p className="text-xs text-gray-500">跟进中</p><p className="text-lg font-bold text-blue-600">{count('跟进中')}</p></div>
+        <div className="card-sm"><p className="text-xs text-gray-500">无效</p><p className="text-lg font-bold text-red-600">{count('无效')}</p></div>
       </div>
 
       {/* Filters */}
@@ -96,7 +87,7 @@ export default function LeadPool() {
           <input
             type="text"
             value={search}
-            onChange={e => setSearch(e.target.value)}
+            onChange={e => { setPage(1); setSearch(e.target.value) }}
             placeholder="搜索客户名称、联系人、编号、手机号..."
             className="input text-sm pl-9"
           />
@@ -109,7 +100,7 @@ export default function LeadPool() {
             {['', '未联系', '跟进中', '转客户', '无效'].map(s => (
               <button
                 key={s}
-                onClick={() => setStatusFilter(s)}
+                onClick={() => { setPage(1); setStatusFilter(s) }}
                 className={`px-3 py-1 rounded-full text-xs ${statusFilter === s ? 'bg-brand-600 text-white' : 'bg-gray-100 text-gray-600'}`}
               >
                 {s || '全部状态'}
@@ -138,7 +129,7 @@ export default function LeadPool() {
               </tr>
             </thead>
             <tbody>
-              {filtered.map(l => (
+              {data?.list.map(l => (
                 <tr key={l.id} className="border-b hover:bg-gray-50">
                   <td className="py-2 font-mono text-xs">{l.code || '-'}</td>
                   <td className="py-2 font-medium">{l.customerName || '-'}</td>
@@ -151,7 +142,7 @@ export default function LeadPool() {
                   <td className="py-2 text-gray-500">{l.createdAt ? l.createdAt.slice(0, 10) : '-'}</td>
                   <td className="py-2">
                     <div className="flex gap-2">
-                      <button onClick={() => nav(`${basePath}/leads/${l.id}`)} className="text-brand-600 hover:text-brand-800" title="查看详情"><Eye size={14} /></button>
+                      <button onClick={() => nav(`${basePath}/leads/${l.id}?view=${view}`)} className="text-brand-600 hover:text-brand-800" title="查看详情"><Eye size={14} /></button>
                       {l.phone && (
                         <a href={`tel:${l.phone}`} className="text-gray-600 hover:text-gray-800" title="拨打电话"><Phone size={14} /></a>
                       )}
@@ -165,13 +156,20 @@ export default function LeadPool() {
             </tbody>
           </table>
         )}
-        {!loading && !error && filtered.length === 0 && (
+        {data?.list.length === 0 && (
           <div className="text-center py-8 text-gray-400">
             <p className="text-lg mb-2">📋</p>
-            <p>公海池暂无线索数据</p>
+            <p>{search || statusFilter ? '没有匹配的线索' : view === 'mine' ? '暂无本人负责的线索' : '本域公海暂无线索'}</p>
           </div>
         )}
       </div>
+      {data && data.pagination.totalPages > 1 && (
+        <div className="flex items-center justify-center gap-3 text-sm">
+          <button className="btn-secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</button>
+          <span>第 {page}/{data.pagination.totalPages} 页</span>
+          <button className="btn-secondary" disabled={page >= data.pagination.totalPages} onClick={() => setPage(page + 1)}>下一页</button>
+        </div>
+      )}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { ArrowLeft, UserPlus, Phone, Mail, Edit2 } from 'lucide-react'
 import { getLeadById, type Lead } from '../services/leadService'
 import { useI18n } from '../i18n/I18nContext'
@@ -19,26 +19,24 @@ function getStatusLabel(status: string): string {
 export default function LeadDetail() {
   const { id } = useParams<{ id: string }>()
   const nav = useNavigate()
+  const location = useLocation()
+  const isExport = location.pathname.startsWith('/export/')
+  const salesType = isExport ? 'EXTERNAL' : 'INTERNAL'
+  const view = new URLSearchParams(location.search).get('view') === 'mine' ? 'mine' : 'pool'
+  const listPath = `/${isExport ? 'export' : 'domestic'}/leads?view=${view}`
   const { t } = useI18n()
   const [lead, setLead] = useState<Lead | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     if (!id) return
-    loadLead()
-  }, [id])
-
-  const loadLead = async () => {
+    let active = true
     setLoading(true)
-    try {
-      const data = await getLeadById(id!)
-      setLead(data)
-    } catch {
-      setLead(null)
-    } finally {
-      setLoading(false)
-    }
-  }
+    getLeadById(id, salesType).then(data => { if (active) setLead(data) })
+      .catch(() => { if (active) setLead(null) })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [id, salesType])
 
   if (loading) {
     return <div className="text-center py-24 text-gray-400">加载中...</div>
@@ -48,7 +46,7 @@ export default function LeadDetail() {
     return (
       <div className="text-center py-24 text-gray-400">
         <p>线索不存在</p>
-        <button onClick={() => nav('/domestic/leads')} className="btn-ghost mt-4">返回公海池</button>
+        <button onClick={() => nav(listPath)} className="btn-ghost mt-4">返回线索列表</button>
       </div>
     )
   }
@@ -66,7 +64,7 @@ export default function LeadDetail() {
     <div className="space-y-5 max-w-3xl">
       {/* Header */}
       <div className="flex items-center gap-4">
-        <button onClick={() => nav('/domestic/leads')} className="btn-ghost p-2">
+        <button onClick={() => nav(listPath)} className="btn-ghost p-2" aria-label="返回线索列表">
           <ArrowLeft size={18} />
         </button>
         <div className="flex-1">

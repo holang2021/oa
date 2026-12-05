@@ -23,6 +23,7 @@ export interface CustomerRaw {
   salesType: string
   country: string | null
   salesOwnerId: string | null
+  ownerId?: string | null
   inPublicPool?: boolean
   salesPerson: string | null
   salesDept: string | null
@@ -116,6 +117,7 @@ export interface Customer {
   status: string
   inPublicPool?: boolean
   salesOwnerId?: string | null
+  ownerId?: string | null
 }
 
 // 将 Prisma 数据映射为前端兼容格式
@@ -164,11 +166,13 @@ export function mapCustomer(raw: CustomerRaw): Customer {
     status: raw.status || '',
     inPublicPool: raw.inPublicPool ?? false,
     salesOwnerId: raw.salesOwnerId ?? null,
+    ownerId: raw.ownerId ?? null,
   }
 }
 
 // 查询参数
 export interface CustomerQuery {
+  view?: 'mine'
   page?: number
   pageSize?: number
   search?: string
@@ -222,6 +226,7 @@ export interface CustomerAiSearchResult {
 // 获取客户列表
 export async function getCustomers(params: CustomerQuery = {}) {
   const res = await api.get<PaginatedData<CustomerRaw> & { countries?: string[] }>('/customers', {
+    view: params.view,
     page: params.page || 1,
     pageSize: params.pageSize || 50,
     search: params.search,
@@ -294,11 +299,12 @@ export async function getPoolCustomers(params: CustomerQuery = {}) {
   })
   if (res.code === 0 && res.data) {
     return {
+      ok: true,
       list: res.data.list.map(mapCustomer),
       pagination: res.data.pagination,
     }
   }
-  return { list: [], pagination: { page: 1, pageSize: 50, total: 0, totalPages: 0 } }
+  return { ok: false, list: [], pagination: { page: 1, pageSize: params.pageSize || 50, total: 0, totalPages: 0 } }
 }
 
 // 认领客户

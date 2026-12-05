@@ -196,7 +196,96 @@ describe('CR-03 客户与代理商搜索', () => {
   });
 });
 
+describe('线索：个人与本域公海唯一显示', () => {
+  it('按负责人和销售域先筛选再计数、分页，列表及详情一致且读取不改变原记录', async () => {
+    const prefix = MARK + '_线索归属';
+    const make = (suffix: string, assignedTo: string | null, salesType: string | null, region: string) =>
+      prisma.lead.create({ data: { code: prefix + suffix, assignedTo, salesType, region, createdAt: new Date('2026-01-01') } });
+    const mine = await make('本人', seeds.internal.id, 'INTERNAL', '国外');
+    const peer = await make('同事', seeds.internalPeer.id, 'INTERNAL', '国内');
+    const orphan = await make('空串', '', null, '国内');
+    const pooled = await make('空值', null, 'INTERNAL', '国外');
+    const external = await make('外销', '', '', '国外');
+    const unknown = await make('地区未知', '', null, '');
+    const snapshot = () => prisma.lead.findMany({ where: { code: { startsWith: prefix } }, orderBy: { id: 'asc' } });
+    const before = await snapshot();
+    const read = async (who: string, view: string, salesType: string, extras = {}) => {
+      const response = await request(app).get('/api/v1/leads').set(auth(who))
+        .query({ search: prefix, view, salesType, ...extras });
+      expect(response.status).toBe(200);
+      const { list, pagination } = response.body.data;
+      return { ids: list.map((row: { id: string }) => row.id), total: pagination.total };
+    };
+    expect(await read('internal', 'mine', 'INTERNAL')).toEqual({ ids: [mine.id], total: 1 });
+    expect(await read('internalPeer', 'mine', 'INTERNAL')).toEqual({ ids: [peer.id], total: 1 });
+    expect(await read('admin', 'mine', 'INTERNAL')).toEqual({ ids: [], total: 0 });
+    const pages = await Promise.all([1, 2].map(page => read('internal', 'pool', 'INTERNAL', { page, pageSize: 1 })));
+    expect(pages.map(result => result.total)).toEqual([2, 2]);
+    expect(pages.flatMap(result => result.ids).sort()).toEqual([orphan.id, pooled.id].sort());
+    expect(await read('admin', 'pool', 'EXTERNAL')).toEqual({ ids: [external.id], total: 1 });
+    expect(await read('internal', 'pool', 'EXTERNAL')).toEqual({ ids: [], total: 0 });
+    expect(await read('internal', 'mine', 'INTERNAL', { assignedTo: seeds.internalPeer.id })).toEqual({ ids: [mine.id], total: 1 });
+    const detail = (id: string, salesType: string) =>
+      request(app).get('/api/v1/leads/' + id).set(auth('internal')).query({ salesType });
+    for (const visible of [mine, pooled, orphan]) expect((await detail(visible.id, 'INTERNAL')).status).toBe(200);
+    for (const hidden of [peer, external, unknown]) expect((await detail(hidden.id, 'INTERNAL')).status).toBe(404);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('空白负责人按公海显示；翻页和状态卡使用同一组筛选', async () => {
+    const prefix = MARK + '_线索分页';
+    await prisma.lead.createMany({ data: ['CONTACTED', 'IN_PROGRESS', '跟进中', 'INVALID'].map((status, index) => ({
+      code: prefix + index, salesType: 'INTERNAL', assignedTo: ' \t ', status,
+    })) });
+    const response = await request(app).get('/api/v1/leads').set(auth('internal'))
+      .query({ salesType: 'INTERNAL', view: 'pool', status: '跟进中', search: prefix, pageSize: 1, page: 3 });
+    expect(response.status).toBe(200);
+    expect(response.body.data.list).toHaveLength(1);
+    expect(response.body.data.pagination).toMatchObject({ page: 3, totalPages: 3, total: 3 });
+    expect(response.body.data.statusCounts).toEqual(expect.arrayContaining(['CONTACTED', 'IN_PROGRESS', '跟进中']
+      .map(status => ({ status, count: 1 }))));
+  });
+});
+
 describe('批次1-A 集成：公海服务端域隔离', () => {
+  it('客户的个人归属与本域公海互斥，管理员的我的页、总数与各页沿用同一规则', async () => {
+    const search = MARK + '_唯一归属';
+    const make = (suffix: string, data: { salesType?: string; ownerId?: string; salesOwnerId?: string; inPublicPool?: boolean }) =>
+      prisma.customer.create({ data: { companyName: search + suffix, salesType: 'INTERNAL', ...data } });
+    const mine = await make('指定销售', { salesOwnerId: seeds.internal.id, ownerId: seeds.admin.id, inPublicPool: true });
+    const legacy = await make('旧负责人', { ownerId: seeds.internalPeer.id });
+    const admin = await make('管理员自有', { salesOwnerId: seeds.admin.id });
+    const empty = await make('历史无主', {});
+    const returned = await make('退回', { inPublicPool: true });
+    const external = await make('外销无主', { salesType: 'EXTERNAL' });
+    const read = async (who: string, tab: 'mine' | 'pool', salesType = 'INTERNAL', page = 1, pageSize = 20) => {
+      const res = await request(app).get('/api/v1/customers' + (tab === 'pool' ? '/pool' : ''))
+        .query({ view: tab, search, salesType, page, pageSize }).set(auth(who));
+      expect(res.status).toBe(200);
+      return { ids: res.body.data.list.map((row: { id: string }) => row.id), total: res.body.data.pagination.total };
+    };
+    expect(await read('admin', 'mine')).toEqual({ ids: [admin.id], total: 1 });
+    expect(await read('internal', 'mine')).toEqual({ ids: [mine.id], total: 1 });
+    expect(await read('internalPeer', 'mine')).toEqual({ ids: [legacy.id], total: 1 });
+    const pages = await Promise.all([1, 2].map(page => read('admin', 'pool', 'INTERNAL', page, 1)));
+    expect(pages.map(result => result.total)).toEqual([2, 2]);
+    expect(pages.flatMap(result => result.ids).sort()).toEqual([empty.id, returned.id].sort());
+    expect(await read('admin', 'pool', 'EXTERNAL')).toEqual({ ids: [external.id], total: 1 });
+    expect((await read('internal', 'pool', 'EXTERNAL')).ids.sort()).toEqual([empty.id, returned.id].sort());
+    for (const owned of [mine, legacy]) {
+      expect((await request(app).post('/api/v1/customers/' + owned.id + '/claim').set(auth('internalPeer'))).status).toBe(409);
+    }
+    const claims = await Promise.all(['internal', 'internalPeer'].map(who =>
+      request(app).post('/api/v1/customers/' + empty.id + '/claim').set(auth(who))));
+    expect(claims.map(response => response.status).sort()).toEqual([200, 409]);
+    const winner = claims[0].status === 200 ? 'internal' : 'internalPeer';
+    expect((await read(winner, 'mine')).ids).toContain(empty.id);
+    expect((await read('admin', 'pool')).ids).toEqual([returned.id]);
+    expect((await request(app).post('/api/v1/customers/' + empty.id + '/return').set(auth(winner))).status).toBe(200);
+    expect((await read(winner, 'mine')).ids).not.toContain(empty.id);
+    expect((await read('admin', 'pool')).ids.sort()).toEqual([empty.id, returned.id].sort());
+  });
+
   it('内销销售列公海 => 仅 INTERNAL', async () => {
     const res = await request(app).get(`/api/v1/customers/pool?search=${encodeURIComponent(MARK)}`).set(auth('internal'));
     expect(res.status).toBe(200);

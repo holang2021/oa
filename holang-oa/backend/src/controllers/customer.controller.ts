@@ -4,12 +4,13 @@ import { leadCustomers } from '../services/lead-crm.service';
 import { CustomerStatus, FollowMethod, ContactType } from '../constants/enums';
 import { z } from 'zod';
 import { AuthRequest } from '../middleware/auth';
-import { isSalesOnlyRole, resolveRole, Role } from '../constants/roles';
+import { isSalesOnlyRole, resolveRole } from '../constants/roles';
 import { detectCountryFromPhones } from '../utils/phoneCountry';
 import { success, paginated } from '../utils/response';
 import { toServiceContext } from '../utils/ctx';
 import * as customerGradeService from '../services/customer-grade.service';
 import * as publicPoolService from '../services/public-pool.service';
+import { customerOwnerWhere } from '../repositories/customer.repository';
 import * as apiConfigService from '../services/api-config.service';
 
 const prisma = new PrismaClient();
@@ -204,11 +205,10 @@ export const getCustomers = async (req: AuthRequest, res: Response, next: NextFu
     }
 
     // Filter by sales owner
-    if (req.user && isSalesOnlyRole(req.user.role as Role)) {
-      // 纯销售角色仅看本人名下客户（域隔离见 enforceSalesTypeScope）
-      where.salesOwnerId = req.user.id;
+    if (req.user && (req.query.view === 'mine' || isSalesOnlyRole(resolveRole(req.user.role)))) {
+      where.AND = customerOwnerWhere(req.user.id);
     } else if (salesOwnerId) {
-      where.salesOwnerId = salesOwnerId;
+      where.AND = customerOwnerWhere(salesOwnerId);
     }
 
     const filteredWhere = { ...where, ...(businessLine && { businessLine }), ...(country && { country }) };
@@ -241,7 +241,7 @@ export const getCustomers = async (req: AuthRequest, res: Response, next: NextFu
       code: 0,
       message: '获取成功',
       data: {
-        list: customers,
+        list: customers.map(row => ({ ...row, inPublicPool: row.salesOwnerId === null && row.ownerId === null })),
         ...(countryGroups && { countries: countryGroups.map(row => row.country).filter(Boolean).sort((a, b) => a.localeCompare(b, 'zh')) }),
         pagination: {
           page: pageNum,
@@ -490,7 +490,7 @@ export const getCustomerById = async (req: AuthRequest, res: Response, next: Nex
     }
 
     // Check permission (sales can only view their own customers)
-    if (isSalesOnlyRole(resolveRole(req.user?.role)) && customer.salesOwnerId !== req.user.id) {
+    if (isSalesOnlyRole(resolveRole(req.user?.role)) && ((customer.salesOwnerId ?? customer.ownerId) !== req.user.id || customer.salesType !== req.scope?.salesType)) {
       return res.status(403).json({
         code: 403,
         message: '权限不足',
@@ -1038,6 +1038,7 @@ export const listPoolCustomers = async (req: AuthRequest, res: Response, next: N
   try {
     const q = req.query as Record<string, string>;
     const result = await publicPoolService.listPoolCustomers(toServiceContext(req), {
+      salesType: q.salesType,
       search: q.search,
       skip: q.page ? (parseInt(q.page) - 1) * (parseInt(q.pageSize) || 20) : 0,
       take: parseInt(q.pageSize) || 20,
