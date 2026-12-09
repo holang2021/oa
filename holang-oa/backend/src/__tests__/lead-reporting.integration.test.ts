@@ -63,6 +63,14 @@ describe('OA 直属关系持久化与外销主管边界', () => {
     expect(JSON.parse(records[0].detail!)).toMatchObject({salesOwnerId:rep.id,netAmount:300,currency:'EUR'});
   });
 
+  it('ADMIN 仅可首次确认本人及直属外销待确认订单', async () => {
+    await syncDirectoryReporting(directory(admin.id));
+    const id = orderId(admin.id);
+    expect(await firstConfirmTeamOrder(admin,id)).toMatchObject({id,currency:'EUR',net:300,status:'confirmed'});
+    await expect(firstConfirmTeamOrder(admin,id)).rejects.toMatchObject({statusCode:409});
+    await expect(firstConfirmTeamOrder(admin,orderId(peer.id))).rejects.toMatchObject({statusCode:404});
+  });
+
   it('完整快照中找不到所指上级时，不沿用历史账号授予团队可见权', async () => {
     await syncDirectoryReporting(directory(lead.id).filter(member => member.userid !== 'wx-'+lead.id));
     expect(await readReportingLine(rep.id)).toMatchObject({ wecomManagerId:null, effectiveManagerId:null });

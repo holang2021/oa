@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler';
-import { leadOwnerIds } from './reporting-line.service';
+import { firstConfirmOwnerIds, leadOwnerIds } from './reporting-line.service';
 import { customerOwnerWhere } from '../repositories/customer.repository';
 import { captureOrderConfirmation } from './confirmed-sales.service';
 import { orderNetAmount } from './order-net';
@@ -11,8 +11,8 @@ type Actor = { id: string; role: string };
 type Tx = Prisma.TransactionClient;
 const missing = () => new AppError('团队记录不存在或不可访问', 404);
 
-async function orderIds(tx: Tx, actor: Actor, id?: string) {
-  const owners = await leadOwnerIds(tx, actor);
+async function orderIds(tx: Tx, actor: Actor, id?: string, confirmation = false) {
+  const owners = await (confirmation ? firstConfirmOwnerIds(tx, actor) : leadOwnerIds(tx, actor));
   if (!owners.length) return [];
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT o.id FROM orders o
     JOIN customers c ON c.id=o.customerId AND c.salesType='EXTERNAL'
@@ -60,7 +60,7 @@ export async function leadCustomers(actor: Actor, query: Record<string, unknown>
 
 export async function firstConfirmTeamOrder(actor: Actor, id: string) {
   return prisma.$transaction(async tx => {
-    if (!(await orderIds(tx, actor, id)).includes(id)) throw missing();
+    if (!(await orderIds(tx, actor, id, true)).includes(id)) throw missing();
     const order = await tx.order.findUniqueOrThrow({ where: { id } });
     if (order.status.toUpperCase() !== 'PENDING') throw new AppError('仅待确认订单可首次确认', 409);
     const currency = (await orderPiCurrencies(tx, [order])).get(id);

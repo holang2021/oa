@@ -343,7 +343,7 @@ export const updateOrder = async (req: AuthRequest, res: Response, next: NextFun
 
 export const firstConfirm = async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    if (req.user?.role !== 'EXTERNAL_LEAD') throw new AppError('仅外销主管可使用团队首次确认入口', 403);
+    if (!['EXTERNAL_LEAD', 'ADMIN'].includes(req.user?.role ?? '')) throw new AppError('仅外销主管或直属管理员可使用团队首次确认入口', 403);
     if (Object.keys(req.body ?? {}).length) throw new AppError('首次确认不接受订单修改字段', 400);
     res.json({ code: 0, data: await firstConfirmTeamOrder(req.user, req.params.id) });
   } catch (error) { next(error); }

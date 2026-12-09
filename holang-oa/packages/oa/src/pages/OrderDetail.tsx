@@ -9,6 +9,8 @@ import { formatPiAmount } from '../services/piMoney'
 import { orderNetLabel } from '../services/orderMoney'
 import ApprovalPanel from '../components/ApprovalPanel'
 import { usePrintPreview } from '../components/PrintPreview'
+import { useAuth } from '../contexts/AuthContext'
+import { api } from '../services/api'
 
 const orderStatusColors: Record<string, string> = {
   PENDING: 'bg-gray-50 text-gray-600',
@@ -51,11 +53,13 @@ export default function OrderDetail() {
   const navigate = useNavigate()
   const location = useLocation()
   const { t } = useI18n()
+  const { user } = useAuth()
   const { openPreview, PrintPreviewComponent } = usePrintPreview()
 
   const [order, setOrder] = useState<Order | null>(null)
   const [customerName, setCustomerName] = useState<string>('')
   const [loading, setLoading] = useState(true)
+  const [confirming, setConfirming] = useState(false)
 
   const basePath = location.pathname.startsWith('/export') ? '/export' : '/domestic'
 
@@ -134,6 +138,26 @@ export default function OrderDetail() {
     })
   }
 
+  const handleFirstConfirm = async () => {
+    if (!window.confirm('确认对该外销订单执行首次确认？')) return
+    setConfirming(true)
+    try {
+      const result = await api.post(`/orders/${encodeURIComponent(order.id)}/first-confirmation`)
+      if (result.code !== 0) throw new Error(result.message || '首次确认失败')
+      const refreshed = await getOrderById(order.id)
+      if (refreshed) setOrder(refreshed)
+      window.alert('订单已确认')
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : '首次确认失败')
+    } finally {
+      setConfirming(false)
+    }
+  }
+
+  const canFirstConfirm = user?.role?.toUpperCase() === 'ADMIN'
+    && order.salesType?.toUpperCase() === 'EXTERNAL'
+    && order.status?.toUpperCase() === 'PENDING'
+
   return (
     <div className="space-y-5">
       {PrintPreviewComponent}
@@ -150,6 +174,11 @@ export default function OrderDetail() {
         <button onClick={handlePrint} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-600 bg-white border border-gray-200 rounded-lg hover:bg-gray-50">
           <Printer size={13} />打印
         </button>
+        {canFirstConfirm && (
+          <button onClick={handleFirstConfirm} disabled={confirming} className="btn-primary text-xs disabled:opacity-60">
+            {confirming ? '确认中...' : '首次确认'}
+          </button>
+        )}
         <button onClick={handleCreatePayment} className="btn-primary text-xs inline-flex items-center gap-1.5">
           <DollarSign size={13} />发起回款
         </button>

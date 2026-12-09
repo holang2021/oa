@@ -20,6 +20,12 @@ export async function leadOwnerIds(db: Reader, actor: Actor) {
   return directOwnerIds(actor.id, new Set(users.map(user => user.id)), await loadLines(db));
 }
 
+export async function firstConfirmOwnerIds(db: Reader, actor: Actor) {
+  if (!['EXTERNAL_LEAD', 'ADMIN'].includes(actor.role)) throw new AppError('仅外销主管或直属管理员可首次确认', 403);
+  const users = await db.user.findMany({ where: { isActive: true }, select: { id: true } });
+  return directOwnerIds(actor.id, new Set(users.map(user => user.id)), await loadLines(db));
+}
+
 export async function syncDirectoryReporting(members: DirectoryMember[]) {
   await prisma.$transaction(async tx => {
     const users = await tx.user.findMany({ where: { wecomUserId: { not: null } }, select: { id: true, wecomUserId: true, isActive: true } });
