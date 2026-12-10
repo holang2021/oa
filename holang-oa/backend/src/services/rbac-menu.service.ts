@@ -2,8 +2,8 @@ import { DEFAULT_ROLES, Role } from '../constants/rbac-menu'
 import { prisma } from '../config/database'
 
 const aliases: Record<string, string> = {
-  INTERNAL_SALES: 'sales', EXTERNAL_SALES: 'sales', SALES: 'sales',
-  INTERNAL_LEAD: 'sales_manager', EXTERNAL_LEAD: 'sales_manager', MANAGER: 'sales_manager',
+  INTERNAL_SALES: 'sales', SALES: 'sales',
+  INTERNAL_LEAD: 'sales_manager', MANAGER: 'sales_manager',
   READONLY_AUDIT: 'viewer', AFTER_SALES: 'viewer',
 }
 
